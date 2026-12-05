@@ -1494,3 +1494,21 @@ SESIÓN: 06/12/2026 - DESPLIEGUE 24/7 EN FIREBASE HOSTING Y FIRESTORE (PZ-CRAFT)
 - Verificación y Despliegue:
   * Comprobada sesión Firebase CLI (`miguelrodriguezj20@gmail.com`) y ejecutado `npx.cmd firebase-tools deploy --project project-zomboid-7812f` desde `pz-craft/`.
   * Compiladas y publicadas reglas `firestore.rules`, índices `firestore.indexes.json` y los 9 archivos de `dist/` en Firebase Hosting (`https://project-zomboid-7812f.web.app`).
+
+================================================================================
+SESIÓN: 06/12/2026 - MAPA DE RAMAS INTERACTIVO Y CATEGORÍAS PZ (PZ-CRAFT v1.1.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 00:34]: "" (captura `auth/configuration-not-found` antes de habilitar Google Auth en Firebase Console)
+  * [06/12/2026 00:43]: "pero puede entrar cualquiera ahi?"
+  * [06/12/2026 00:44]: "CON MI CUOTA?"
+  * [06/12/2026 00:45]: "entonces no es de sobra para las posibilidades que da el proyecto?"
+  * [06/12/2026 00:47]: "No me convence, deberia poderse dar una categoria (builiding, crafting...) equivalente a las que se usan en zomboid y luego que se pudises hacer un desarrollo por ramas. Al final si yo parto de "primitive forge" y por un lado el bucket of clay se hace con unas cosas y el stone anvil con otras, me es mucho mas rapido agregarlo en forma de rama. Lo suyo seria que se puedan ramificar, añadir a otras ramas cuando las conectemos y demas. No se si me explico bien"
+- Cambios Implementados:
+  * Categorías de receta estilo Project Zomboid (`Building`, `Crafting`, `Carpentry`, `Blacksmithing`, `Pottery`, `Masonry`, `Carving`, `Cooking`, `Agriculture`, `Tailoring`, `Electrical`, `Mechanics`, `Medical`, `Survival`, `Glassmaking`, `Other`) en `src/types/models.ts`, `src/constants/presets.ts`, `src/components/RecipeEditorModal.tsx`, `src/components/CraftTreeView.tsx` y filtros de `src/App.tsx`.
+  * Motor de grafo visual DAG (`src/engine/visualGraph.ts` + `src/engine/visualGraph.test.ts`): posicionamiento topológico por niveles sin duplicar nodos compartidos, soporte de modo `branch` (rama enfocada desde raíz) y modo `network` (red completa conectada), y tolerancia a ciclos.
+  * Nuevo lienzo interactivo `src/components/BranchCanvasView.tsx` (pestaña principal `Mapa de Ramas`): creación rápida de nodo raíz con categoría, constructor inline `+ Ramificar` sobre cualquier nodo para añadir ingredientes o enlazar nodos existentes con sus sub-ramas, botón `Conectar` para añadir un nodo existente como input de otra rama/receta, cables SVG con cantidades/herramientas, zoom y arrastre.
+- Verificación:
+  * `npm.cmd test`: 2/2 archivos, 7/7 tests Vitest superados (`craftGraph.test.ts` 5 + `visualGraph.test.ts` 2).
+  * `npm.cmd run build`: `tsc -b && vite build` limpio.
+  * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).

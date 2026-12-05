@@ -39,6 +39,8 @@ export interface RecipeOutput {
 export interface Recipe {
   id: string;
   title: string;
+  /** Categoría equivalente a los menús de PZ (Building, Crafting, Blacksmithing, etc.). */
+  category: string;
   outputs: RecipeOutput[];
   /** Descripción clara de para qué sirve el output resultante. */
   outputPurpose: string;

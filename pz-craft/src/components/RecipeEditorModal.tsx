@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import { OUTPUT_PURPOSE_TAGS } from '../constants/presets';
+import { OUTPUT_PURPOSE_TAGS, RECIPE_CATEGORIES } from '../constants/presets';
 import { createId } from '../engine/craftGraph';
 import type { IngredientRole, Item, Recipe, RecipeIngredient, RecipeOutput } from '../types/models';
 import { ItemPickerOrCreate } from './ItemPickerOrCreate';
@@ -26,6 +26,7 @@ export function RecipeEditorModal({
     existingRecipe?.outputs.find((o) => o.isPrimary) ?? existingRecipe?.outputs[0];
 
   const [title, setTitle] = useState(existingRecipe?.title ?? '');
+  const [category, setCategory] = useState(existingRecipe?.category ?? 'Crafting');
   const [primaryOutputItemId, setPrimaryOutputItemId] = useState(
     existingPrimary?.itemId ?? initialOutputItemId ?? ''
   );
@@ -125,10 +126,6 @@ export function RecipeEditorModal({
     }
 
     const validIngredients = ingredients.filter((ing) => ing.itemId);
-    if (validIngredients.length === 0) {
-      setError('Añade al menos un ingrediente o herramienta (Input).');
-      return;
-    }
 
     const primaryItem = items.find((i) => i.id === primaryOutputItemId);
     const finalTitle = title.trim() || `Fabricar ${primaryItem?.name ?? 'objeto'}`;
@@ -152,6 +149,7 @@ export function RecipeEditorModal({
     const recipe: Recipe = {
       id: existingRecipe?.id ?? createId('rec'),
       title: finalTitle,
+      category: category.trim() || 'Crafting',
       outputs,
       outputPurpose: outputPurpose.trim(),
       outputTags,
@@ -202,14 +200,32 @@ export function RecipeEditorModal({
               1. Output (Qué obtienes y para qué sirve)
             </div>
             <div className="form-grid">
-              <div className="form-field full">
+              <div className="form-field">
                 <label className="field-label">Nombre de la receta (opcional)</label>
                 <input
                   className="input"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Si lo dejas vacío, se nombra automáticamente según el output"
+                  placeholder="Si lo dejas vacío, se nombra según el output"
                 />
+              </div>
+
+              <div className="form-field">
+                <label className="field-label">Categoría (estilo Project Zomboid)</label>
+                <select
+                  className="select"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                >
+                  {RECIPE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  {!(RECIPE_CATEGORIES as readonly string[]).includes(category) && (
+                    <option value={category}>{category}</option>
+                  )}
+                </select>
               </div>
 
               <div className="form-field">

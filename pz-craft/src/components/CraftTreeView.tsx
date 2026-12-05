@@ -72,6 +72,7 @@ export function CraftTreeView({
       <div className="panel-header" style={{ flexWrap: 'wrap' }}>
         <div>
           <div className="badge-row" style={{ marginBottom: 4 }}>
+            <span className="badge badge-lime">{recipe.category || 'Crafting'}</span>
             <span className="badge badge-amber">
               Output: {primaryOut?.quantity ?? 1}× {primaryOutItem?.name ?? 'Desconocido'}
             </span>

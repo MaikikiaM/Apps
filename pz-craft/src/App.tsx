@@ -5,11 +5,13 @@ import {
   Cloud,
   GitBranch,
   HardDrive,
+  Network,
   Package,
   Plus,
   Search,
   Users,
 } from 'lucide-react';
+import { BranchCanvasView } from './components/BranchCanvasView';
 import { CoopBackupView } from './components/CoopBackupView';
 import { CraftTreeView } from './components/CraftTreeView';
 import { ItemDetailPanel } from './components/ItemDetailPanel';
@@ -37,9 +39,9 @@ import {
   subscribeUserCloudNotebooks,
   type LocalNotebookState,
 } from './services/notebookService';
-import type { Item, NotebookExport, NotebookMeta, Recipe } from './types/models';
+import type { IngredientRole, Item, NotebookExport, NotebookMeta, Recipe } from './types/models';
 
-type MainTab = 'recipes' | 'items' | 'coop';
+type MainTab = 'branches' | 'recipes' | 'items' | 'coop';
 type ItemFilter = 'all' | 'craftable' | 'missing_recipe' | 'base';
 
 export function App() {
@@ -49,7 +51,7 @@ export function App() {
     return params.get('join')?.trim().toUpperCase() || '';
   }, []);
 
-  const [activeTab, setActiveTab] = useState<MainTab>(initialJoinCode ? 'coop' : 'recipes');
+  const [activeTab, setActiveTab] = useState<MainTab>(initialJoinCode ? 'coop' : 'branches');
   const [user, setUser] = useState<User | null>(null);
 
   // Local notebook state
@@ -66,6 +68,7 @@ export function App() {
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [recipeQuery, setRecipeQuery] = useState('');
+  const [recipeCategoryFilter, setRecipeCategoryFilter] = useState('ALL');
   const [ingredientFilterItemId, setIngredientFilterItemId] = useState('');
   const [itemQuery, setItemQuery] = useState('');
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
@@ -157,6 +160,12 @@ export function App() {
   const filteredRecipes = useMemo(() => {
     const q = normalizeName(recipeQuery);
     return recipes.filter((rec) => {
+      if (
+        recipeCategoryFilter !== 'ALL' &&
+        normalizeName(rec.category || 'Crafting') !== normalizeName(recipeCategoryFilter)
+      ) {
+        return false;
+      }
       if (ingredientFilterItemId) {
         const usesFilterItem = rec.ingredients.some(
           (ing) =>
@@ -175,11 +184,11 @@ export function App() {
         .join(' ');
 
       const haystack = normalizeName(
-        `${rec.title} ${outNames} ${rec.outputPurpose} ${rec.outputTags.join(' ')} ${ingText} ${rec.station} ${rec.skillRequirement}`
+        `${rec.title} ${rec.category || ''} ${outNames} ${rec.outputPurpose} ${rec.outputTags.join(' ')} ${ingText} ${rec.station} ${rec.skillRequirement}`
       );
       return haystack.includes(q);
     });
-  }, [recipes, recipeQuery, ingredientFilterItemId, itemMap]);
+  }, [recipes, recipeQuery, recipeCategoryFilter, ingredientFilterItemId, itemMap]);
 
   // Filtered items
   const filteredItems = useMemo(() => {
@@ -280,7 +289,125 @@ export function App() {
       });
     }
     setSelectedRecipeId(withAuthor.id);
-    setActiveTab('recipes');
+  }
+
+  async function upsertRecipeForBranch(params: {
+    parentItemId: string;
+    parentCategory: string;
+    ingredientItemId: string;
+    quantity: number;
+    role: IngredientRole;
+    purposeNote: string;
+  }) {
+    const existingRec = getRecipesProducingItem(recipes, params.parentItemId)[0];
+    const parentItem = items.find((i) => i.id === params.parentItemId);
+    const now = Date.now();
+    const newIng = {
+      id: createId('ing'),
+      role: params.role,
+      itemId: params.ingredientItemId,
+      alternativeItemIds: [],
+      quantity: params.quantity,
+      purposeNote: params.purposeNote,
+    };
+
+    if (existingRec) {
+      await handleSaveRecipe({
+        ...existingRec,
+        ingredients: [...existingRec.ingredients, newIng],
+        updatedAt: now,
+      });
+    } else {
+      await handleSaveRecipe({
+        id: createId('rec'),
+        title: parentItem?.name || 'Nueva receta',
+        category: params.parentCategory || 'Crafting',
+        outputs: [{ itemId: params.parentItemId, quantity: 1, isPrimary: true }],
+        outputPurpose: '',
+        outputTags: [],
+        ingredients: [newIng],
+        station: '',
+        skillRequirement: '',
+        magazineOrBook: '',
+        notes: '',
+        createdBy: user?.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
+  async function handleCreateRootNode(params: {
+    name: string;
+    category: string;
+    outputPurpose: string;
+  }): Promise<string> {
+    const rootItem = await handleQuickCreateItem(params.name);
+    const existingRec = getRecipesProducingItem(recipes, rootItem.id)[0];
+    const now = Date.now();
+    if (!existingRec) {
+      await handleSaveRecipe({
+        id: createId('rec'),
+        title: rootItem.name,
+        category: params.category || 'Crafting',
+        outputs: [{ itemId: rootItem.id, quantity: 1, isPrimary: true }],
+        outputPurpose: params.outputPurpose,
+        outputTags: [],
+        ingredients: [],
+        station: '',
+        skillRequirement: '',
+        magazineOrBook: '',
+        notes: '',
+        createdBy: user?.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    return rootItem.id;
+  }
+
+  async function handleAddIngredientBranch(params: {
+    parentItemId: string;
+    parentCategory: string;
+    ingredientName: string;
+    existingIngredientItemId?: string;
+    quantity: number;
+    role: IngredientRole;
+    purposeNote: string;
+  }): Promise<string> {
+    const childItem = params.existingIngredientItemId
+      ? items.find((i) => i.id === params.existingIngredientItemId) ??
+        (await handleQuickCreateItem(params.ingredientName))
+      : await handleQuickCreateItem(params.ingredientName);
+
+    await upsertRecipeForBranch({
+      parentItemId: params.parentItemId,
+      parentCategory: params.parentCategory,
+      ingredientItemId: childItem.id,
+      quantity: params.quantity,
+      role: params.role,
+      purposeNote: params.purposeNote,
+    });
+
+    return childItem.id;
+  }
+
+  async function handleConnectItemToTarget(params: {
+    sourceItemId: string;
+    targetParentItemId: string;
+    targetCategory: string;
+    quantity: number;
+    role: IngredientRole;
+    purposeNote: string;
+  }): Promise<void> {
+    await upsertRecipeForBranch({
+      parentItemId: params.targetParentItemId,
+      parentCategory: params.targetCategory,
+      ingredientItemId: params.sourceItemId,
+      quantity: params.quantity,
+      role: params.role,
+      purposeNote: params.purposeNote,
+    });
   }
 
   async function handleDeleteRecipe(recipeId: string): Promise<void> {
@@ -373,6 +500,13 @@ export function App() {
         <nav className="nav-tabs" aria-label="Secciones">
           <button
             type="button"
+            className={`tab-btn ${activeTab === 'branches' ? 'active' : ''}`}
+            onClick={() => setActiveTab('branches')}
+          >
+            <Network size={15} /> Mapa de Ramas
+          </button>
+          <button
+            type="button"
             className={`tab-btn ${activeTab === 'recipes' ? 'active' : ''}`}
             onClick={() => setActiveTab('recipes')}
           >
@@ -414,6 +548,20 @@ export function App() {
 
       <main className="main-container">
         {syncError && <div className="error-banner">Error de sincronización: {syncError}</div>}
+
+        {/* TAB MAPA DE RAMAS */}
+        {activeTab === 'branches' && (
+          <BranchCanvasView
+            items={items}
+            recipes={recipes}
+            onCreateRootNode={handleCreateRootNode}
+            onAddIngredientBranch={handleAddIngredientBranch}
+            onConnectItemToTarget={handleConnectItemToTarget}
+            onEditRecipe={(r) => setRecipeModalState({ open: true, editing: r })}
+            onEditItem={(it) => setItemModalState({ open: true, editing: it })}
+            onInspectItem={inspectItem}
+          />
+        )}
 
         {/* TAB RECETAS */}
         {activeTab === 'recipes' && (
@@ -465,7 +613,21 @@ export function App() {
                     />
                   </div>
 
-                  <div style={{ marginBottom: 10 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }}>
+                    <select
+                      className="select"
+                      value={recipeCategoryFilter}
+                      onChange={(e) => setRecipeCategoryFilter(e.target.value)}
+                    >
+                      <option value="ALL">Todas las categorías</option>
+                      {Array.from(new Set(recipes.map((r) => r.category || 'Crafting')))
+                        .sort((a, b) => a.localeCompare(b, 'es'))
+                        .map((cat) => (
+                          <option key={cat} value={cat}>
+                            Categoría: {cat}
+                          </option>
+                        ))}
+                    </select>
                     <select
                       className="select"
                       value={ingredientFilterItemId}
@@ -508,6 +670,7 @@ export function App() {
                               </div>
                             )}
                             <div className="badge-row">
+                              <span className="badge badge-lime">{rec.category || 'Crafting'}</span>
                               <span className="badge">{rec.ingredients.length} inputs</span>
                               {rec.outputTags.slice(0, 3).map((tag) => (
                                 <span key={tag} className="badge badge-amber">

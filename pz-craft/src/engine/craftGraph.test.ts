@@ -39,6 +39,7 @@ describe('craftGraph engine', () => {
     const rTablon: Recipe = {
       id: 'rec_tablon',
       title: 'Serrar tronco',
+      category: 'Carpentry',
       outputs: [{ itemId: 'tablon', quantity: 2, isPrimary: true }],
       outputPurpose: 'Material de construcción',
       outputTags: ['Construcción'],
@@ -71,6 +72,7 @@ describe('craftGraph engine', () => {
     const rCaja: Recipe = {
       id: 'rec_caja',
       title: 'Construir caja',
+      category: 'Building',
       outputs: [{ itemId: 'caja', quantity: 1, isPrimary: true }],
       outputPurpose: 'Almacenamiento',
       outputTags: ['Almacenamiento'],
@@ -111,6 +113,7 @@ describe('craftGraph engine', () => {
     const rEstanteria: Recipe = {
       id: 'rec_estanteria',
       title: 'Montar estantería',
+      category: 'Building',
       outputs: [{ itemId: 'estanteria', quantity: 1, isPrimary: true }],
       outputPurpose: 'Organizar loot',
       outputTags: ['Almacenamiento'],
@@ -178,6 +181,7 @@ describe('craftGraph engine', () => {
     const rA: Recipe = {
       id: 'rA',
       title: 'Hacer A',
+      category: 'Crafting',
       outputs: [{ itemId: 'a', quantity: 1, isPrimary: true }],
       outputPurpose: '',
       outputTags: [],
@@ -195,6 +199,7 @@ describe('craftGraph engine', () => {
     const rB: Recipe = {
       id: 'rB',
       title: 'Hacer B',
+      category: 'Crafting',
       outputs: [{ itemId: 'b', quantity: 1, isPrimary: true }],
       outputPurpose: '',
       outputTags: [],
@@ -243,6 +248,7 @@ describe('craftGraph engine', () => {
     const r1: Recipe = {
       id: 'r1',
       title: 'Hacer antorcha',
+      category: 'Survival',
       outputs: [{ itemId: 'antorcha', quantity: 1, isPrimary: true }],
       outputPurpose: 'Iluminar',
       outputTags: [],
@@ -267,6 +273,7 @@ describe('craftGraph engine', () => {
     const r2: Recipe = {
       id: 'r2',
       title: 'Encender fogata',
+      category: 'Survival',
       outputs: [{ itemId: 'fogata', quantity: 1, isPrimary: true }],
       outputPurpose: 'Cocinar',
       outputTags: [],

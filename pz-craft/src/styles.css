@@ -599,3 +599,47 @@ button {
   font-size: 0.85rem;
   margin-bottom: 12px;
 }
+
+.branch-canvas-viewport {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 250px);
+  min-height: 460px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: #0b0f0d;
+  background-image: radial-gradient(rgba(158, 176, 165, 0.16) 1px, transparent 1px);
+  background-size: 22px 22px;
+  cursor: grab;
+}
+
+.branch-canvas-viewport:active {
+  cursor: grabbing;
+}
+
+.branch-canvas-stage {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.canvas-node {
+  position: absolute;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  cursor: default;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.canvas-node:hover {
+  border-color: var(--amber);
+}
+
+.canvas-node.selected {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25), 0 12px 28px rgba(0, 0, 0, 0.55);
+}

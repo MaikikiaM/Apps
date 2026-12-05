@@ -352,6 +352,7 @@ export function parseAndValidateBackup(rawJson: string): NotebookExport {
     .map((r) => ({
       id: r.id,
       title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Receta sin título',
+      category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : 'Crafting',
       outputs: r.outputs
         .filter((o) => o && typeof o.itemId === 'string')
         .map((o, idx) => ({
