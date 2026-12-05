@@ -18,7 +18,9 @@ target/
 *.ply
 *.glb
 *.apk
+*.apk.idsig
 *.aab
+.firebase/
 *.jar
 *.npy
 *.npz
@@ -60,7 +62,9 @@ Thumbs.db
 
 # Especificas del proyecto
 *.apk
+*.apk.idsig
 *.aab
+.firebase/
 versions/
 apks/
 songs/

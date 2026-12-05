@@ -1452,3 +1452,23 @@ SESIÓN: 15/11/2026 - MOTIVOS DE NO CUMPLIDO Y CLASIFICACIÓN POR PALABRAS ENTRE
   * `npm test`: 4/4 archivos de test, 25/25 tests Vitest superados (incluidas pruebas de `computeMissedReasonsReport` en `src/utils/scheduleStats.test.ts` y saneamiento de `reasons` en `src/db/storageGuard.test.ts`).
   * `npm run build:apk`: build TypeScript/Vite PWA limpio y APK `EntrenaOffline_v2.2.apk` (0.31 MB, firmado v2/v3) verificado con `apksigner`.
   * Verificación móvil en vivo (`360×800`, 0 errores de consola): comprobado flujo completo de registro de motivo en `Diario` y `Semana`, detección en vivo de equivalencia («falta de tiémpo» -> «Falta de tiempo»), filtro por chips de palabras repetidas y tarjeta agrupada `Motivos de No Cumplido` en `Accuracy`.
+
+
+================================================================================
+SESIÓN: 06/12/2026 - CUADERNO DE RECETAS RECURSIVAS COOP 24/7 (PZ-CRAFT v1.0.0)
+================================================================================
+- Prompts literales del usuario:
+  * [05/12/2026 23:52]: "Quiero que hagamos una app para ir metiendo recetas del project zomboid, poder meter recetas de los ingredientes de las recetas y poder indicar para qué sirve el output y el input. La idea es que se pueda hacer desde 0 para que no me spoilee nada y que este 24/7 en la nube usando google cloud o el servicio equivalente de google para el plan pro de IA. Informame un poco de todo despues de pnesar de forma extensa"
+  * [05/12/2026 23:57]: "Lo usara un amigo de un servidor coop. Prefiero la disponibilidad 24/7. No me hacen falta funciones IA"
+- Arquitectura y Decisiones Técnicas:
+  * Investigado el ecosistema Google Cloud / Google AI Pro ($10/mes créditos vía Google Developer Program) vs Firebase Hosting + Firestore + Auth (Plan Spark $0/mes). Seleccionado Firebase Spark por ofrecer disponibilidad 24/7 sin cold starts, sincronización en tiempo real para coop y 0 € sin funciones de IA.
+  * Creada nueva aplicación React + TypeScript + Vite + PWA en `pz-craft/` con inicio 100 % vacío (0 spoilers).
+- Archivos Creados / Modificados:
+  * `pz-craft/src/types/models.ts` y `pz-craft/src/engine/craftGraph.ts`: Modelo de ítems, recetas multi-output, ingredientes consumibles/herramientas con alternativas OR, propósitos de input (`inputUses` + `purposeNote`) y output (`outputPurpose` + `outputTags`), expansión recursiva con cálculo de múltiplos por lote, herramientas únicas, materiales base, detección de ciclos, búsqueda inversa + impacto en cadena (BFS) y validación de backups JSON.
+  * `pz-craft/src/services/firebaseClient.ts`, `pz-craft/src/services/notebookService.ts`, `pz-craft/firestore.rules`, `pz-craft/firebase.json`: Dual-mode Local (`localStorage`) + Cloud Coop (`onSnapshot`, Google Auth, creación/unión por código de invitación `PZ-XXXXXX` y enlace `?join=`, reglas de acceso por `memberUids`).
+  * `pz-craft/src/components/*` y `pz-craft/src/App.tsx`: Pestañas `Recetas` (árbol recursivo interactivo y botón directo `+ Meter receta` en ingredientes sin receta), `Objetos e Inputs` (usos directos, recetas que lo producen, dónde se usa, stock base y cadena downstream), `Coop 24/7 y Backup` (migración local→nube y JSON import/export).
+  * `pz-craft/src/engine/craftGraph.test.ts`: 5 pruebas unitarias Vitest del motor recursivo, detección de ciclos, impactos hacia delante y backups.
+  * `.gitignore` y `docs/ia/ESTADO.md`: Añadidos `*.apk.idsig` y `.firebase/` a `.gitignore`, y actualizado estado de `pz-craft`.
+- Verificación:
+  * `npm.cmd test` en `pz-craft/`: 1/1 archivo, 5/5 tests Vitest superados (`craftGraph.test.ts`).
+  * `npm.cmd run build` en `pz-craft/`: `tsc -b && vite build` limpio (chunk separado `firebase` + PWA `sw.js` generados).

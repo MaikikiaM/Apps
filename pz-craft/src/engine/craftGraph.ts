@@ -1,0 +1,394 @@
+import type {
+  AggregatedMaterial,
+  AggregatedTool,
+  CraftIngredientNode,
+  CraftPlanSummary,
+  CraftTreeNode,
+  Item,
+  ItemUsageSummary,
+  NotebookExport,
+  Recipe,
+} from '../types/models';
+
+/**
+ * Normaliza un nombre de ítem o etiqueta para búsquedas y detección de duplicados
+ * ignorando mayúsculas, tildes y espacios múltiples.
+ */
+export function normalizeName(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export function createId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 12)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function getPrimaryOutput(recipe: Recipe) {
+  return recipe.outputs.find((o) => o.isPrimary) ?? recipe.outputs[0];
+}
+
+export function getRecipesProducingItem(recipes: Recipe[], itemId: string): Recipe[] {
+  return recipes.filter((r) => r.outputs.some((o) => o.itemId === itemId));
+}
+
+export function getItemMap(items: Item[]): Map<string, Item> {
+  return new Map(items.map((item) => [item.id, item]));
+}
+
+/**
+ * Calcula en qué recetas participa un ítem como output, como input consumible,
+ * como herramienta y qué productos de orden superior desbloquea en cadena.
+ */
+export function getItemUsageSummary(
+  items: Item[],
+  recipes: Recipe[],
+  itemId: string
+): ItemUsageSummary | null {
+  const itemMap = getItemMap(items);
+  const item = itemMap.get(itemId);
+  if (!item) return null;
+
+  const producedBy = getRecipesProducingItem(recipes, itemId);
+  const usedAsConsumableIn: ItemUsageSummary['usedAsConsumableIn'] = [];
+  const usedAsToolIn: ItemUsageSummary['usedAsToolIn'] = [];
+
+  for (const recipe of recipes) {
+    for (const ing of recipe.ingredients) {
+      const isDirect = ing.itemId === itemId;
+      const isAlt = ing.alternativeItemIds.includes(itemId);
+      if (!isDirect && !isAlt) continue;
+      if (ing.role === 'tool') {
+        usedAsToolIn.push({ recipe, ingredient: ing, isAlternative: !isDirect && isAlt });
+      } else {
+        usedAsConsumableIn.push({ recipe, ingredient: ing, isAlternative: !isDirect && isAlt });
+      }
+    }
+  }
+
+  // BFS hacia delante para descubrir qué productos finales desbloquea este ítem en cadena
+  const downstreamProducts: ItemUsageSummary['downstreamProducts'] = [];
+  const visitedItems = new Set<string>([itemId]);
+  const queue: Array<{ currentItemId: string; depth: number }> = [{ currentItemId: itemId, depth: 0 }];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const recipe of recipes) {
+      const usesCurrent = recipe.ingredients.some(
+        (ing) => ing.itemId === current.currentItemId || ing.alternativeItemIds.includes(current.currentItemId)
+      );
+      if (!usesCurrent) continue;
+
+      for (const out of recipe.outputs) {
+        if (visitedItems.has(out.itemId)) continue;
+        visitedItems.add(out.itemId);
+        const outItem = itemMap.get(out.itemId);
+        if (!outItem) continue;
+        const nextDepth = current.depth + 1;
+        downstreamProducts.push({
+          item: outItem,
+          depth: nextDepth,
+          viaRecipeTitle: recipe.title,
+        });
+        queue.push({ currentItemId: out.itemId, depth: nextDepth });
+      }
+    }
+  }
+
+  downstreamProducts.sort((a, b) => a.depth - b.depth || a.item.name.localeCompare(b.item.name, 'es'));
+
+  return {
+    item,
+    producedBy,
+    usedAsConsumableIn,
+    usedAsToolIn,
+    downstreamProducts,
+  };
+}
+
+export interface BuildCraftPlanOptions {
+  rootRecipeId: string;
+  targetQuantity?: number;
+  /** Permite elegir qué receta expandir por itemId, o 'BASE' para detener la expansión en ese ítem. */
+  recipeOverridesByItem?: Record<string, string | 'BASE'>;
+  items: Item[];
+  recipes: Recipe[];
+}
+
+/**
+ * Expande recursivamente una receta hasta sus materias primas base,
+ * calculando lotes por rendimiento, herramientas únicas totales y detección de ciclos.
+ */
+export function buildCraftPlan(options: BuildCraftPlanOptions): CraftPlanSummary | null {
+  const {
+    rootRecipeId,
+    targetQuantity = 1,
+    recipeOverridesByItem = {},
+    items,
+    recipes,
+  } = options;
+
+  const itemMap = getItemMap(items);
+  const recipeMap = new Map(recipes.map((r) => [r.id, r]));
+  const rootRecipe = recipeMap.get(rootRecipeId);
+  if (!rootRecipe) return null;
+
+  const safeTargetQty = Math.max(1, Math.ceil(targetQuantity));
+
+  const materialTotals = new Map<string, AggregatedMaterial>();
+  const toolTotals = new Map<string, AggregatedTool>();
+  const undocumentedMap = new Map<string, Item>();
+  let totalStepsCount = 0;
+
+  function addMaterial(
+    itemId: string,
+    qty: number,
+    hasRecipeButStoppedAsBase: boolean,
+    hasNoRecipeYet: boolean
+  ) {
+    const existing = materialTotals.get(itemId);
+    if (existing) {
+      existing.totalQuantity += qty;
+      existing.hasRecipeButStoppedAsBase = existing.hasRecipeButStoppedAsBase || hasRecipeButStoppedAsBase;
+      existing.hasNoRecipeYet = existing.hasNoRecipeYet || hasNoRecipeYet;
+    } else {
+      materialTotals.set(itemId, {
+        itemId,
+        item: itemMap.get(itemId),
+        totalQuantity: qty,
+        hasRecipeButStoppedAsBase,
+        hasNoRecipeYet,
+      });
+    }
+  }
+
+  function addTool(itemId: string, minQty: number, recipeTitle: string) {
+    const existing = toolTotals.get(itemId);
+    if (existing) {
+      existing.minQuantity = Math.max(existing.minQuantity, minQty);
+      if (!existing.usedInRecipeTitles.includes(recipeTitle)) {
+        existing.usedInRecipeTitles.push(recipeTitle);
+      }
+    } else {
+      toolTotals.set(itemId, {
+        itemId,
+        item: itemMap.get(itemId),
+        minQuantity: minQty,
+        usedInRecipeTitles: [recipeTitle],
+      });
+    }
+  }
+
+  function expandNode(
+    recipe: Recipe,
+    requestedQty: number,
+    ancestorItemIds: Set<string>,
+    targetOutputItemId?: string
+  ): CraftTreeNode {
+    totalStepsCount += 1;
+    const primaryOutput =
+      (targetOutputItemId
+        ? recipe.outputs.find((o) => o.itemId === targetOutputItemId)
+        : undefined) ?? getPrimaryOutput(recipe);
+
+    const yieldPerBatch = Math.max(1, primaryOutput?.quantity ?? 1);
+    const batchesNeeded = Math.max(1, Math.ceil(requestedQty / yieldPerBatch));
+    const totalProduced = batchesNeeded * yieldPerBatch;
+    const surplusQty = Math.max(0, totalProduced - requestedQty);
+
+    const nextAncestors = new Set(ancestorItemIds);
+    if (primaryOutput?.itemId) {
+      nextAncestors.add(primaryOutput.itemId);
+    }
+
+    const ingredients: CraftIngredientNode[] = recipe.ingredients.map((ing) => {
+      const item = itemMap.get(ing.itemId);
+      const alternatives = ing.alternativeItemIds
+        .map((altId) => itemMap.get(altId))
+        .filter((x): x is Item => Boolean(x));
+
+      const neededQty =
+        ing.role === 'tool'
+          ? Math.max(1, ing.quantity)
+          : Math.max(1, ing.quantity) * batchesNeeded;
+
+      if (ing.role === 'tool') {
+        addTool(ing.itemId, neededQty, recipe.title);
+        return {
+          ingredient: ing,
+          item,
+          alternatives,
+          neededQty,
+          availableRecipes: getRecipesProducingItem(recipes, ing.itemId),
+          chosenRecipe: null,
+          cycleDetected: false,
+          isLeafBase: true,
+          subTree: null,
+        };
+      }
+
+      const availableRecipes = getRecipesProducingItem(recipes, ing.itemId);
+      const override = recipeOverridesByItem[ing.itemId];
+      const cycleDetected = nextAncestors.has(ing.itemId);
+
+      let chosenRecipe: Recipe | null = null;
+      if (!cycleDetected && override !== 'BASE') {
+        if (override) {
+          chosenRecipe = availableRecipes.find((r) => r.id === override) ?? null;
+        } else if (!item?.isBaseResource && availableRecipes.length > 0) {
+          chosenRecipe = availableRecipes[0];
+        }
+      }
+
+      if (chosenRecipe) {
+        const subTree = expandNode(chosenRecipe, neededQty, nextAncestors, ing.itemId);
+        return {
+          ingredient: ing,
+          item,
+          alternatives,
+          neededQty,
+          availableRecipes,
+          chosenRecipe,
+          cycleDetected: false,
+          isLeafBase: false,
+          subTree,
+        };
+      }
+
+      const stoppedAsBase = availableRecipes.length > 0 && (override === 'BASE' || Boolean(item?.isBaseResource));
+      const noRecipeYet = availableRecipes.length === 0 && !item?.isBaseResource;
+
+      if (noRecipeYet && item) {
+        undocumentedMap.set(item.id, item);
+      }
+
+      addMaterial(ing.itemId, neededQty, stoppedAsBase, noRecipeYet);
+
+      return {
+        ingredient: ing,
+        item,
+        alternatives,
+        neededQty,
+        availableRecipes,
+        chosenRecipe: null,
+        cycleDetected,
+        isLeafBase: true,
+        subTree: null,
+      };
+    });
+
+    return {
+      recipe,
+      primaryOutputItem: primaryOutput ? itemMap.get(primaryOutput.itemId) : undefined,
+      yieldPerBatch,
+      requestedQty,
+      batchesNeeded,
+      totalProduced,
+      surplusQty,
+      ingredients,
+    };
+  }
+
+  const root = expandNode(rootRecipe, safeTargetQty, new Set());
+
+  const baseMaterials = Array.from(materialTotals.values()).sort((a, b) =>
+    (a.item?.name ?? '').localeCompare(b.item?.name ?? '', 'es')
+  );
+  const requiredTools = Array.from(toolTotals.values()).sort((a, b) =>
+    (a.item?.name ?? '').localeCompare(b.item?.name ?? '', 'es')
+  );
+  const undocumentedIngredients = Array.from(undocumentedMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'es')
+  );
+
+  return {
+    root,
+    baseMaterials,
+    requiredTools,
+    undocumentedIngredients,
+    totalStepsCount,
+  };
+}
+
+/**
+ * Valida y sanea un JSON exportado antes de importarlo a un cuaderno local o en la nube.
+ */
+export function parseAndValidateBackup(rawJson: string): NotebookExport {
+  const parsed = JSON.parse(rawJson) as Partial<NotebookExport>;
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('El archivo no contiene un objeto JSON válido.');
+  }
+  if (!Array.isArray(parsed.items) || !Array.isArray(parsed.recipes)) {
+    throw new Error('El backup debe incluir los arreglos "items" y "recipes".');
+  }
+
+  const now = Date.now();
+  const items: Item[] = parsed.items
+    .filter((it): it is Item => Boolean(it && typeof it.id === 'string' && typeof it.name === 'string'))
+    .map((it) => ({
+      id: it.id,
+      name: it.name.trim(),
+      normalizedName: normalizeName(it.name),
+      category: typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'Otro',
+      isBaseResource: Boolean(it.isBaseResource),
+      inputUses: Array.isArray(it.inputUses)
+        ? it.inputUses.filter((u): u is string => typeof u === 'string' && u.trim().length > 0).map((u) => u.trim())
+        : [],
+      notes: typeof it.notes === 'string' ? it.notes : '',
+      stockCount: typeof it.stockCount === 'number' && Number.isFinite(it.stockCount) ? Math.max(0, it.stockCount) : undefined,
+      createdBy: typeof it.createdBy === 'string' ? it.createdBy : undefined,
+      createdAt: typeof it.createdAt === 'number' ? it.createdAt : now,
+      updatedAt: typeof it.updatedAt === 'number' ? it.updatedAt : now,
+    }));
+
+  const recipes: Recipe[] = parsed.recipes
+    .filter((r): r is Recipe => Boolean(r && typeof r.id === 'string' && Array.isArray(r.outputs) && Array.isArray(r.ingredients)))
+    .map((r) => ({
+      id: r.id,
+      title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Receta sin título',
+      outputs: r.outputs
+        .filter((o) => o && typeof o.itemId === 'string')
+        .map((o, idx) => ({
+          itemId: o.itemId,
+          quantity: typeof o.quantity === 'number' && o.quantity > 0 ? o.quantity : 1,
+          isPrimary: typeof o.isPrimary === 'boolean' ? o.isPrimary : idx === 0,
+        })),
+      outputPurpose: typeof r.outputPurpose === 'string' ? r.outputPurpose : '',
+      outputTags: Array.isArray(r.outputTags)
+        ? r.outputTags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
+        : [],
+      ingredients: r.ingredients
+        .filter((ing) => ing && typeof ing.itemId === 'string')
+        .map((ing) => ({
+          id: typeof ing.id === 'string' ? ing.id : createId('ing'),
+          role: ing.role === 'tool' ? 'tool' : 'consumable',
+          itemId: ing.itemId,
+          alternativeItemIds: Array.isArray(ing.alternativeItemIds)
+            ? ing.alternativeItemIds.filter((a): a is string => typeof a === 'string')
+            : [],
+          quantity: typeof ing.quantity === 'number' && ing.quantity > 0 ? ing.quantity : 1,
+          purposeNote: typeof ing.purposeNote === 'string' ? ing.purposeNote : '',
+        })),
+      station: typeof r.station === 'string' ? r.station : '',
+      skillRequirement: typeof r.skillRequirement === 'string' ? r.skillRequirement : '',
+      magazineOrBook: typeof r.magazineOrBook === 'string' ? r.magazineOrBook : '',
+      notes: typeof r.notes === 'string' ? r.notes : '',
+      createdBy: typeof r.createdBy === 'string' ? r.createdBy : undefined,
+      createdAt: typeof r.createdAt === 'number' ? r.createdAt : now,
+      updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : now,
+    }));
+
+  return {
+    version: 1,
+    exportedAt: typeof parsed.exportedAt === 'number' ? parsed.exportedAt : now,
+    notebookName: typeof parsed.notebookName === 'string' ? parsed.notebookName : 'Cuaderno importado',
+    items,
+    recipes,
+  };
+}
