@@ -20,5 +20,5 @@ Monorrepo de aplicaciones autónomas para Android y Web, orientadas al rendimien
 - `tabla-periodica`: Web app pura estática sin dependencias externas.
 
 ## 4. Tareas Prioritarias
-- [ ] Configurar proyecto Firebase Spark (`.env.local`) y ejecutar `firebase deploy` en `pz-craft/` para uso Coop 24/7.
+- [x] Configurar proyecto Firebase Spark (`.env.local`) y desplegar `pz-craft/` en `https://project-zomboid-7812f.web.app` para uso Coop 24/7.
 - [ ] Mantener sincronización del monorrepo con GitHub `Apps`.

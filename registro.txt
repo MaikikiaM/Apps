@@ -1483,3 +1483,14 @@ SESIÓN: 06/12/2026 - CONFIGURACIÓN FIREBASE PROJECT ZOMBOID (PZ-CRAFT)
 - Cambios y Verificación:
   * Creado `pz-craft/.env.local` (excluido de Git) con la configuración Web de `project-zomboid-7812f` y `pz-craft/.firebaserc` apuntando al proyecto por defecto.
   * Ejecutado `npm.cmd run build` en `pz-craft/`: compilación limpia (`dist/` actualizado en 1.93 s con las claves de Firebase).
+
+================================================================================
+SESIÓN: 06/12/2026 - DESPLIEGUE 24/7 EN FIREBASE HOSTING Y FIRESTORE (PZ-CRAFT)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 00:17]: "pero la app no va en la nube 24/7?"
+  * [06/12/2026 00:17]: "Pero los archivos los cambairemos nosotros digo yo para agregar o quitar funciones. No puede ser que sigamos este metodo cada vez creo yo"
+  * [06/12/2026 00:19]: "Da igual, ya he llevado a cabo el comando. Necesitas algo mas?"
+- Verificación y Despliegue:
+  * Comprobada sesión Firebase CLI (`miguelrodriguezj20@gmail.com`) y ejecutado `npx.cmd firebase-tools deploy --project project-zomboid-7812f` desde `pz-craft/`.
+  * Compiladas y publicadas reglas `firestore.rules`, índices `firestore.indexes.json` y los 9 archivos de `dist/` en Firebase Hosting (`https://project-zomboid-7812f.web.app`).
