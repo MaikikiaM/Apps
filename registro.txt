@@ -1472,3 +1472,14 @@ SESIÓN: 06/12/2026 - CUADERNO DE RECETAS RECURSIVAS COOP 24/7 (PZ-CRAFT v1.0.0)
 - Verificación:
   * `npm.cmd test` en `pz-craft/`: 1/1 archivo, 5/5 tests Vitest superados (`craftGraph.test.ts`).
   * `npm.cmd run build` en `pz-craft/`: `tsc -b && vite build` limpio (chunk separado `firebase` + PWA `sw.js` generados).
+
+================================================================================
+SESIÓN: 06/12/2026 - CONFIGURACIÓN FIREBASE PROJECT ZOMBOID (PZ-CRAFT)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 00:09]: "modo produccion es modo bloqueado?" (+ captura Realtime Database vs Firestore)
+  * [06/12/2026 00:12]: "creo una app?" (+ captura selección plataforma Web en Project Zomboid Plan Spark)
+  * [06/12/2026 00:15]: (Comentario en pz-craft/.env.example con configuración Web de Firebase + captura error ExecutionPolicy npm.ps1)
+- Cambios y Verificación:
+  * Creado `pz-craft/.env.local` (excluido de Git) con la configuración Web de `project-zomboid-7812f` y `pz-craft/.firebaserc` apuntando al proyecto por defecto.
+  * Ejecutado `npm.cmd run build` en `pz-craft/`: compilación limpia (`dist/` actualizado en 1.93 s con las claves de Firebase).
