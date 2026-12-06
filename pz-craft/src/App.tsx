@@ -9,15 +9,21 @@ import {
   Package,
   Plus,
   Search,
+  Target,
+  UserCheck,
   Users,
+  Warehouse,
 } from 'lucide-react';
+import { BaseAndBooksView } from './components/BaseAndBooksView';
 import { BranchCanvasView } from './components/BranchCanvasView';
 import { ChangelogModal } from './components/ChangelogModal';
 import { CoopBackupView } from './components/CoopBackupView';
 import { CraftTreeView } from './components/CraftTreeView';
 import { ItemDetailPanel } from './components/ItemDetailPanel';
 import { ItemEditorModal } from './components/ItemEditorModal';
+import { ObjectivesView } from './components/ObjectivesView';
 import { RecipeEditorModal } from './components/RecipeEditorModal';
+import { SurvivorsView } from './components/SurvivorsView';
 import {
   UnifiedItemCreatorModal,
   type CreateItemWithIngredientsPayload,
@@ -36,19 +42,34 @@ import { getFirebaseServices, isFirebaseConfigured } from './services/firebaseCl
 import {
   createCloudNotebook,
   createLocalNotebookState,
+  deleteCloudCharacter,
   deleteCloudItem,
+  deleteCloudObjective,
   deleteCloudRecipe,
+  deleteCloudSkillBook,
   importBackupToCloudNotebook,
   joinCloudNotebookByCode,
   loadLocalNotebooks,
+  saveCloudCharacter,
   saveCloudItem,
+  saveCloudObjective,
   saveCloudRecipe,
+  saveCloudSkillBook,
   saveLocalNotebooks,
   subscribeCloudNotebookContent,
   subscribeUserCloudNotebooks,
   type LocalNotebookState,
 } from './services/notebookService';
-import type { IngredientRole, Item, NotebookExport, NotebookMeta, Recipe } from './types/models';
+import type {
+  CraftObjective,
+  IngredientRole,
+  Item,
+  NotebookExport,
+  NotebookMeta,
+  Recipe,
+  SkillBook,
+  SurvivorCharacter,
+} from './types/models';
 
 const ACTIVE_NOTEBOOK_PREF_KEY = 'pz_craft_active_notebook_pref_v2';
 
@@ -57,7 +78,7 @@ interface NotebookPref {
   id: string;
 }
 
-type MainTab = 'branches' | 'recipes' | 'items' | 'coop';
+type MainTab = 'branches' | 'objectives' | 'base' | 'survivors' | 'recipes' | 'items' | 'coop';
 type ItemFilter = 'all' | 'craftable' | 'missing_recipe' | 'base';
 
 function readNotebookPref(): NotebookPref | null {
@@ -111,7 +132,11 @@ export function App() {
   });
   const [cloudItems, setCloudItems] = useState<Item[]>([]);
   const [cloudRecipes, setCloudRecipes] = useState<Recipe[]>([]);
+  const [cloudObjectives, setCloudObjectives] = useState<CraftObjective[]>([]);
+  const [cloudSkillBooks, setCloudSkillBooks] = useState<SkillBook[]>([]);
+  const [cloudCharacters, setCloudCharacters] = useState<SurvivorCharacter[]>([]);
   const [syncError, setSyncError] = useState('');
+  const [undoStack, setUndoStack] = useState<Array<{ items: Item[]; recipes: Recipe[] }>>([]);
 
   function selectLocalNotebook(localId: string) {
     writeNotebookPref({ mode: 'local', id: localId });
@@ -119,6 +144,7 @@ export function App() {
     setActiveCloudNotebookId(null);
     setSelectedItemId(null);
     setSelectedRecipeId(null);
+    setUndoStack([]);
   }
 
   function selectCloudNotebook(cloudId: string) {
@@ -126,6 +152,7 @@ export function App() {
     setActiveCloudNotebookId(cloudId);
     setSelectedItemId(null);
     setSelectedRecipeId(null);
+    setUndoStack([]);
   }
 
   function handleCreateLocalNotebook(name: string) {
@@ -225,14 +252,19 @@ export function App() {
     if (!user || !activeCloudNotebookId) {
       setCloudItems([]);
       setCloudRecipes([]);
+      setCloudObjectives([]);
+      setCloudSkillBooks([]);
+      setCloudCharacters([]);
       return;
     }
-    return subscribeCloudNotebookContent(
-      activeCloudNotebookId,
-      (items) => setCloudItems(items),
-      (recipes) => setCloudRecipes(recipes),
-      (err) => setSyncError(err.message)
-    );
+    return subscribeCloudNotebookContent(activeCloudNotebookId, {
+      onItems: (list) => setCloudItems(list),
+      onRecipes: (list) => setCloudRecipes(list),
+      onObjectives: (list) => setCloudObjectives(list),
+      onSkillBooks: (list) => setCloudSkillBooks(list),
+      onCharacters: (list) => setCloudCharacters(list),
+      onError: (err) => setSyncError(err.message),
+    });
   }, [user, activeCloudNotebookId]);
 
   const activeLocalNotebook = useMemo(
@@ -250,11 +282,35 @@ export function App() {
 
   const items = isCloudMode ? cloudItems : activeLocalNotebook.items;
   const recipes = isCloudMode ? cloudRecipes : activeLocalNotebook.recipes;
+  const objectives = isCloudMode ? cloudObjectives : activeLocalNotebook.objectives;
+  const skillBooks = isCloudMode ? cloudSkillBooks : activeLocalNotebook.skillBooks;
+  const characters = isCloudMode ? cloudCharacters : activeLocalNotebook.characters;
+
+  const activeObjectivesCount = useMemo(
+    () => objectives.filter((o) => !o.completed).length,
+    [objectives]
+  );
 
   const itemsRef = useRef<Item[]>(items);
   itemsRef.current = items;
   const recipesRef = useRef<Recipe[]>(recipes);
   recipesRef.current = recipes;
+
+  function pushUndoSnapshot() {
+    const snap = {
+      items: itemsRef.current.map((i) => ({ ...i, inputUses: [...i.inputUses] })),
+      recipes: recipesRef.current.map((r) => ({
+        ...r,
+        outputs: r.outputs.map((o) => ({ ...o })),
+        outputTags: [...r.outputTags],
+        ingredients: r.ingredients.map((ing) => ({
+          ...ing,
+          alternativeItemIds: [...ing.alternativeItemIds],
+        })),
+      })),
+    };
+    setUndoStack((prev) => [...prev.slice(-19), snap]);
+  }
 
   // Cola secuencial para evitar condiciones de carrera al pulsar Enter varias veces seguidas
   const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -486,6 +542,7 @@ export function App() {
     category: string;
     outputPurpose: string;
   }): Promise<string> {
+    pushUndoSnapshot();
     return enqueueWrite(async () => {
       const rootItem = await handleQuickCreateItem(params.name);
       const existingRec = getRecipesProducingItem(recipesRef.current, rootItem.id)[0];
@@ -515,6 +572,7 @@ export function App() {
   async function handleCreateItemWithIngredients(
     payload: CreateItemWithIngredientsPayload
   ): Promise<void> {
+    pushUndoSnapshot();
     await enqueueWrite(async () => {
       const now = Date.now();
       const existingMain = itemsRef.current.find(
@@ -603,6 +661,7 @@ export function App() {
     role: IngredientRole;
     purposeNote: string;
   }): Promise<string> {
+    pushUndoSnapshot();
     return enqueueWrite(async () => {
       const childItem = params.existingIngredientItemId
         ? itemsRef.current.find((i) => i.id === params.existingIngredientItemId) ??
@@ -631,6 +690,7 @@ export function App() {
     parentCategory: string;
     entries: Array<{ name: string; quantity: number; role: IngredientRole }>;
   }): Promise<void> {
+    pushUndoSnapshot();
     await enqueueWrite(async () => {
       for (const entry of params.entries) {
         const child = await handleQuickCreateItem(entry.name);
@@ -734,6 +794,7 @@ export function App() {
   }
 
   async function handleDeleteRecipe(recipeId: string): Promise<void> {
+    pushUndoSnapshot();
     recipesRef.current = recipesRef.current.filter((r) => r.id !== recipeId);
     if (isCloudMode) {
       setCloudRecipes(recipesRef.current);
@@ -749,6 +810,7 @@ export function App() {
   }
 
   async function handleDisconnectBranch(recipeId: string, ingredientId: string): Promise<void> {
+    pushUndoSnapshot();
     const target = recipesRef.current.find((r) => r.id === recipeId);
     if (!target) return;
     const updated = disconnectIngredientFromRecipe(target, { ingredientId });
@@ -756,6 +818,7 @@ export function App() {
   }
 
   async function handleDeleteItemCascade(itemId: string): Promise<void> {
+    pushUndoSnapshot();
     const plan = computeCascadeItemDeletion(itemsRef.current, recipesRef.current, itemId);
     itemsRef.current = plan.remainingItems;
     recipesRef.current = plan.remainingRecipes;
@@ -785,6 +848,169 @@ export function App() {
     }
   }
 
+  async function handleUndo(): Promise<void> {
+    const prevSnap = undoStack[undoStack.length - 1];
+    if (!prevSnap) return;
+    setUndoStack((s) => s.slice(0, -1));
+
+    await enqueueWrite(async () => {
+      const currentItemIds = new Set(itemsRef.current.map((i) => i.id));
+      const snapItemIds = new Set(prevSnap.items.map((i) => i.id));
+      const currentRecIds = new Set(recipesRef.current.map((r) => r.id));
+      const snapRecIds = new Set(prevSnap.recipes.map((r) => r.id));
+
+      itemsRef.current = prevSnap.items;
+      recipesRef.current = prevSnap.recipes;
+
+      if (isCloudMode) {
+        setCloudItems(prevSnap.items);
+        setCloudRecipes(prevSnap.recipes);
+        await Promise.all([
+          ...Array.from(currentItemIds)
+            .filter((id) => !snapItemIds.has(id))
+            .map((id) => deleteCloudItem(activeNotebook.id, id)),
+          ...Array.from(currentRecIds)
+            .filter((id) => !snapRecIds.has(id))
+            .map((id) => deleteCloudRecipe(activeNotebook.id, id)),
+          ...prevSnap.items.map((it) => saveCloudItem(activeNotebook.id, it)),
+          ...prevSnap.recipes.map((rec) => saveCloudRecipe(activeNotebook.id, rec)),
+        ]);
+      } else {
+        updateActiveLocal((prev) => ({
+          ...prev,
+          meta: { ...prev.meta, updatedAt: Date.now() },
+          items: prevSnap.items,
+          recipes: prevSnap.recipes,
+        }));
+      }
+    });
+  }
+
+  async function handleSaveObjective(obj: CraftObjective): Promise<void> {
+    const withAuthor: CraftObjective = {
+      ...obj,
+      createdBy: obj.createdBy ?? user?.uid,
+    };
+    if (isCloudMode) {
+      setCloudObjectives((prev) => {
+        const exists = prev.some((o) => o.id === withAuthor.id);
+        return exists ? prev.map((o) => (o.id === withAuthor.id ? withAuthor : o)) : [withAuthor, ...prev];
+      });
+      await saveCloudObjective(activeNotebook.id, withAuthor);
+    } else {
+      updateActiveLocal((prev) => {
+        const exists = prev.objectives.some((o) => o.id === withAuthor.id);
+        return {
+          ...prev,
+          meta: { ...prev.meta, updatedAt: Date.now() },
+          objectives: exists
+            ? prev.objectives.map((o) => (o.id === withAuthor.id ? withAuthor : o))
+            : [withAuthor, ...prev.objectives],
+        };
+      });
+    }
+  }
+
+  async function handleDeleteObjective(objectiveId: string): Promise<void> {
+    if (isCloudMode) {
+      setCloudObjectives((prev) => prev.filter((o) => o.id !== objectiveId));
+      await deleteCloudObjective(activeNotebook.id, objectiveId);
+    } else {
+      updateActiveLocal((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, updatedAt: Date.now() },
+        objectives: prev.objectives.filter((o) => o.id !== objectiveId),
+      }));
+    }
+  }
+
+  async function handleCreateObjectiveFromRecipe(recipe: Recipe): Promise<void> {
+    const now = Date.now();
+    await handleSaveObjective({
+      id: createId('obj'),
+      title: `1× ${recipe.title}`,
+      recipeId: recipe.id,
+      targetQty: 1,
+      collectedByItem: {},
+      manualChecks: [],
+      completed: false,
+      notes: '',
+      createdBy: user?.uid,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  async function handleSaveSkillBook(book: SkillBook): Promise<void> {
+    if (isCloudMode) {
+      setCloudSkillBooks((prev) => {
+        const exists = prev.some((b) => b.id === book.id);
+        const next = exists ? prev.map((b) => (b.id === book.id ? book : b)) : [...prev, book];
+        return next.sort((a, b) => a.skillName.localeCompare(b.skillName, 'es'));
+      });
+      await saveCloudSkillBook(activeNotebook.id, book);
+    } else {
+      updateActiveLocal((prev) => {
+        const exists = prev.skillBooks.some((b) => b.id === book.id);
+        const next = exists
+          ? prev.skillBooks.map((b) => (b.id === book.id ? book : b))
+          : [...prev.skillBooks, book];
+        return {
+          ...prev,
+          meta: { ...prev.meta, updatedAt: Date.now() },
+          skillBooks: next.sort((a, b) => a.skillName.localeCompare(b.skillName, 'es')),
+        };
+      });
+    }
+  }
+
+  async function handleDeleteSkillBook(bookId: string): Promise<void> {
+    if (isCloudMode) {
+      setCloudSkillBooks((prev) => prev.filter((b) => b.id !== bookId));
+      await deleteCloudSkillBook(activeNotebook.id, bookId);
+    } else {
+      updateActiveLocal((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, updatedAt: Date.now() },
+        skillBooks: prev.skillBooks.filter((b) => b.id !== bookId),
+      }));
+    }
+  }
+
+  async function handleSaveCharacter(character: SurvivorCharacter): Promise<void> {
+    if (isCloudMode) {
+      setCloudCharacters((prev) => {
+        const exists = prev.some((c) => c.id === character.id);
+        return exists ? prev.map((c) => (c.id === character.id ? character : c)) : [character, ...prev];
+      });
+      await saveCloudCharacter(activeNotebook.id, character);
+    } else {
+      updateActiveLocal((prev) => {
+        const exists = prev.characters.some((c) => c.id === character.id);
+        return {
+          ...prev,
+          meta: { ...prev.meta, updatedAt: Date.now() },
+          characters: exists
+            ? prev.characters.map((c) => (c.id === character.id ? character : c))
+            : [character, ...prev.characters],
+        };
+      });
+    }
+  }
+
+  async function handleDeleteCharacter(characterId: string): Promise<void> {
+    if (isCloudMode) {
+      setCloudCharacters((prev) => prev.filter((c) => c.id !== characterId));
+      await deleteCloudCharacter(activeNotebook.id, characterId);
+    } else {
+      updateActiveLocal((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, updatedAt: Date.now() },
+        characters: prev.characters.filter((c) => c.id !== characterId),
+      }));
+    }
+  }
+
   async function handleImportBackup(backup: NotebookExport): Promise<void> {
     if (isCloudMode) {
       await importBackupToCloudNotebook(activeNotebook.id, backup);
@@ -794,11 +1020,22 @@ export function App() {
         for (const it of backup.items) mergedItems.set(it.id, it);
         const mergedRecipes = new Map(prev.recipes.map((r) => [r.id, r]));
         for (const rec of backup.recipes) mergedRecipes.set(rec.id, rec);
+        const mergedObj = new Map(prev.objectives.map((o) => [o.id, o]));
+        for (const obj of backup.objectives ?? []) mergedObj.set(obj.id, obj);
+        const mergedBooks = new Map(prev.skillBooks.map((b) => [b.id, b]));
+        for (const book of backup.skillBooks ?? []) mergedBooks.set(book.id, book);
+        const mergedChars = new Map(prev.characters.map((c) => [c.id, c]));
+        for (const ch of backup.characters ?? []) mergedChars.set(ch.id, ch);
         return {
           ...prev,
           meta: { ...prev.meta, updatedAt: Date.now() },
           items: Array.from(mergedItems.values()).sort((a, b) => a.name.localeCompare(b.name, 'es')),
           recipes: Array.from(mergedRecipes.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+          objectives: Array.from(mergedObj.values()),
+          skillBooks: Array.from(mergedBooks.values()).sort((a, b) =>
+            a.skillName.localeCompare(b.skillName, 'es')
+          ),
+          characters: Array.from(mergedChars.values()),
         };
       });
     }
@@ -905,6 +1142,27 @@ export function App() {
           </button>
           <button
             type="button"
+            className={`tab-btn ${activeTab === 'objectives' ? 'active' : ''}`}
+            onClick={() => setActiveTab('objectives')}
+          >
+            <Target size={15} /> Objetivos ({activeObjectivesCount})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'base' ? 'active' : ''}`}
+            onClick={() => setActiveTab('base')}
+          >
+            <Warehouse size={15} /> Base y Libros
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${activeTab === 'survivors' ? 'active' : ''}`}
+            onClick={() => setActiveTab('survivors')}
+          >
+            <UserCheck size={15} /> Supervivientes
+          </button>
+          <button
+            type="button"
             className={`tab-btn ${activeTab === 'recipes' ? 'active' : ''}`}
             onClick={() => setActiveTab('recipes')}
           >
@@ -915,14 +1173,14 @@ export function App() {
             className={`tab-btn ${activeTab === 'items' ? 'active' : ''}`}
             onClick={() => setActiveTab('items')}
           >
-            <Package size={15} /> Objetos e Inputs ({items.length})
+            <Package size={15} /> Objetos ({items.length})
           </button>
           <button
             type="button"
             className={`tab-btn ${activeTab === 'coop' ? 'active' : ''}`}
             onClick={() => setActiveTab('coop')}
           >
-            <Users size={15} /> Cuadernos y Backup
+            <Users size={15} /> Cuadernos
           </button>
         </nav>
 
@@ -953,7 +1211,16 @@ export function App() {
             items={items}
             recipes={recipes}
             requestedFocus={requestedCanvasFocus}
+            canUndo={undoStack.length > 0}
+            onUndo={handleUndo}
             onOpenUnifiedCreator={() => setUnifiedCreatorOpen(true)}
+            onUpdateItemStock={(it, nextStock) =>
+              handleSaveItem({ ...it, stockCount: nextStock, updatedAt: Date.now() })
+            }
+            onUpdateItemInputUses={(it, nextUses) =>
+              handleSaveItem({ ...it, inputUses: nextUses, updatedAt: Date.now() })
+            }
+            onCreateObjectiveFromRecipe={handleCreateObjectiveFromRecipe}
             onCreateRootNode={handleCreateRootNode}
             onAddIngredientBranch={handleAddIngredientBranch}
             onAddMultipleIngredients={handleAddMultipleIngredients}
@@ -966,6 +1233,68 @@ export function App() {
             onDisconnectBranch={handleDisconnectBranch}
             onDeleteRecipe={handleDeleteRecipe}
             onDeleteItemCascade={handleDeleteItemCascade}
+          />
+        )}
+
+        {/* TAB OBJETIVOS */}
+        {activeTab === 'objectives' && (
+          <ObjectivesView
+            objectives={objectives}
+            items={items}
+            recipes={recipes}
+            onSaveObjective={handleSaveObjective}
+            onDeleteObjective={handleDeleteObjective}
+          />
+        )}
+
+        {/* TAB BASE Y LIBROS */}
+        {activeTab === 'base' && (
+          <BaseAndBooksView
+            items={items}
+            skillBooks={skillBooks}
+            onUpdateItemStock={(it, nextStock) =>
+              handleSaveItem({ ...it, stockCount: nextStock, updatedAt: Date.now() })
+            }
+            onQuickCreateItemWithStock={async (name, stock) => {
+              const existing = itemsRef.current.find(
+                (i) => i.normalizedName === normalizeName(name)
+              );
+              if (existing) {
+                await handleSaveItem({ ...existing, stockCount: stock, updatedAt: Date.now() });
+                return;
+              }
+              const now = Date.now();
+              await handleSaveItem({
+                id: createId('itm'),
+                name: name.trim(),
+                normalizedName: normalizeName(name),
+                category: 'Recurso base',
+                isBaseResource: true,
+                inputUses: [],
+                notes: '',
+                stockCount: stock,
+                createdBy: user?.uid,
+                createdAt: now,
+                updatedAt: now,
+              });
+            }}
+            onSaveSkillBook={handleSaveSkillBook}
+            onDeleteSkillBook={handleDeleteSkillBook}
+          />
+        )}
+
+        {/* TAB SUPERVIVIENTES */}
+        {activeTab === 'survivors' && (
+          <SurvivorsView
+            activeNotebook={activeNotebook}
+            currentOwnerUid={isCloudMode && user ? user.uid : 'local-player'}
+            currentOwnerName={
+              isCloudMode && user ? user.displayName || user.email || 'Tú' : 'Superviviente Local'
+            }
+            characters={characters}
+            skillBooks={skillBooks}
+            onSaveCharacter={handleSaveCharacter}
+            onDeleteCharacter={handleDeleteCharacter}
           />
         )}
 
@@ -1237,6 +1566,9 @@ export function App() {
             cloudNotebooks={cloudNotebooks}
             items={items}
             recipes={recipes}
+            objectives={objectives}
+            skillBooks={skillBooks}
+            characters={characters}
             initialJoinCode={initialJoinCode}
             onSignInGoogle={handleSignInGoogle}
             onSignOut={handleSignOut}

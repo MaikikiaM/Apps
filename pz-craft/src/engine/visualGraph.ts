@@ -16,6 +16,8 @@ export interface VisualGraphNode {
   x: number;
   y: number;
   usedInCount: number;
+  hasChildren: boolean;
+  isCollapsed: boolean;
 }
 
 export interface VisualGraphEdge {
@@ -44,6 +46,7 @@ export interface BuildVisualGraphOptions {
   focusItemId?: string | null;
   categoryFilter?: string;
   recipeOverridesByItem?: Record<string, string | 'BASE'>;
+  collapsedItemIds?: string[];
 }
 
 /**
@@ -51,10 +54,20 @@ export interface BuildVisualGraphOptions {
  * derecha = ramas de ingredientes/herramientas) sin duplicar nodos compartidos.
  */
 export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphResult {
-  const { items, recipes, mode, focusItemId, categoryFilter = 'ALL', recipeOverridesByItem = {} } = options;
+  const {
+    items,
+    recipes,
+    mode,
+    focusItemId,
+    categoryFilter = 'ALL',
+    recipeOverridesByItem = {},
+    collapsedItemIds = [],
+  } = options;
   if (items.length === 0) {
     return { nodes: [], edges: [], width: 640, height: 360 };
   }
+
+  const collapsedSet = new Set(collapsedItemIds);
 
   const itemMap = getItemMap(items);
 
@@ -106,7 +119,7 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
     while (queue.length > 0) {
       const current = queue.shift()!;
       const { active } = pickActiveRecipe(current.itemId);
-      if (!active) continue;
+      if (!active || collapsedSet.has(current.itemId)) continue;
 
       for (const ing of active.ingredients) {
         if (!itemMap.has(ing.itemId)) continue;
@@ -172,8 +185,9 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
       depthMap.set(id, 0);
     }
 
-    // Construir aristas de las recetas activas de cada nodo
+    // Construir aristas de las recetas activas de cada nodo (respetando nodos colapsados)
     for (const id of targets) {
+      if (collapsedSet.has(id)) continue;
       const { active } = pickActiveRecipe(id);
       if (!active) continue;
       for (const ing of active.ingredients) {
@@ -263,6 +277,8 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
     colIds.forEach((id, rowIdx) => {
       const item = itemMap.get(id)!;
       const { active, available } = pickActiveRecipe(id);
+      const hasChildren = Boolean(active && active.ingredients.length > 0);
+      const isCollapsed = hasChildren && collapsedSet.has(id);
       const x = GRAPH_PADDING + d * (GRAPH_NODE_WIDTH + GRAPH_COL_GAP);
       const y = GRAPH_PADDING + offsetY + rowIdx * (GRAPH_NODE_HEIGHT + GRAPH_ROW_GAP);
       maxX = Math.max(maxX, x + GRAPH_NODE_WIDTH + GRAPH_PADDING);
@@ -277,6 +293,8 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
         x,
         y,
         usedInCount: usedInCountMap.get(id) ?? 0,
+        hasChildren,
+        isCollapsed,
       });
     });
   }

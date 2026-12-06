@@ -1613,3 +1613,23 @@ SESIÓN: 06/12/2026 - HISTORIAL DE VERSIONES X.X.0 AL PULSAR INSIGNIA NEÓN (v1.
 - Verificación:
   * `npm.cmd test`: 4/4 archivos, 12/12 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - OBJETIVOS, STOCK EN BASE, LIBROS DE HABILIDADES Y SUPERVIVIENTES COOP (PZ-CRAFT v1.6.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 02:10]: "todo esto que hemos autorizado no afetca a la seguridad de mis cuentas, no?"
+  * [06/12/2026 12:44]: "Alguna sugerencia de cosas a meter en la app?"
+  * [06/12/2026 12:55]: "Me parece bien lo de que haya un sitio donde poner "obejtivos" e ir poniendo cuanto llevamos de cada cosa. Me parece bien que haya un sitio donde poner el stock de la base y que se refleje en las ramas. Lo de gestion de miembros me da igual. Me parece bien todo lo de mapa de ramas. Lo del punto 3 me da igual, pero estaría bien poder poner (ademas de lo que hay en base) qué libros hay (de habilidades) y que haya que asignarles el numero para que se pueda ver rapido qué versiones se tienen. Estaría tb bien poder ir registrando las habilidades que va teniendo tu personaje. Debería poderse ver en el coop las de los demas miembros del coop (en este caso de mi colega) pero solo poder modificar las del propio personaje. Si muere tu personaje deberias tener la opcion de crear uno nuevo y asignarle las habilidades pero poder ver el anterior. Igual podria funcionar dandole tu al miembro del coop y que te deje ver "personajes pasados" y "personajes actuales". Y que tu a tu personaje para crear otro tengas que darle a "muerto" y poner tiempo de supervivencia. Ha quedado todo claero? /goal"
+- Cambios Implementados:
+  * `pz-craft/src/types/models.ts`, `pz-craft/firestore.rules`, `pz-craft/src/engine/craftGraph.ts`, `pz-craft/src/services/notebookService.ts`: Añadidos `CraftObjective`, `SkillBook`, `SurvivorCharacter`, validación obligatoria `markSurvivorAsDead()` con tiempo de supervivencia, persistencia multi-local + Firestore y reglas de seguridad (`characters` solo editables por su `ownerUid`, legibles por miembros del cuaderno Coop).
+  * `pz-craft/src/components/ObjectivesView.tsx`: Pestaña `Objetivos` con seguimiento recursivo desde recetas o checklists manuales, contadores de lo que se lleva recolectado y botón `= Base`.
+  * `pz-craft/src/components/BaseAndBooksView.tsx`: Pestaña `Base y Libros` con gestor rápido de stock en base y matriz de volúmenes 1–5 (más custom) de libros de habilidades.
+  * `pz-craft/src/components/SurvivorsView.tsx`: Pestaña `Supervivientes` por miembro del Coop, con personaje actual (habilidades 0–10 editables solo por el dueño, lectura para colegas), botón `Marcar como Muerto` exigiendo tiempo de supervivencia antes de crear nuevo personaje, y archivo de personajes pasados.
+  * `pz-craft/src/engine/visualGraph.ts` y `pz-craft/src/components/BranchCanvasView.tsx`: Stock en base reflejado con badges y colores en ramas, colapso +/-, buscador con auto-centrado, mini-resumen de materiales base + `Fijar objetivo` y edición directa de `inputUses` en el inspector, y botón `Deshacer` (`Ctrl+Z`).
+  * `pz-craft/package.json` (`1.6.0`), `pz-craft/src/constants/changelog.ts`, `pz-craft/firebase.json`, `pz-craft/src/main.tsx`, `pz-craft/src/styles.css`: Entrada `v1.6.0` en historial, cabeceras `no-cache` para SW/HTML + recarga por `controllerchange`, y margen inferior en inspector/contenedor para evitar solape con la insignia neón.
+- Verificación:
+  * `npm.cmd test`: 4/4 archivos, 14/14 tests Vitest superados.
+  * `npm.cmd run build`: `tsc -b && vite build` limpio.
+  * Prueba E2E en navegador real (`http://localhost:4173`): verificados insignia y changelog `v1.6.0`, creación multi-ingrediente, colapso/búsqueda/deshacer en mapa, actualización de stock reflejada en verde `4/4` y `1/1` en nodos, libros de habilidades `Vol. 1` y `Vol. 3`, objetivos `2/2 listos`, y ciclo completo de `Supervivientes` (niveles, bloqueo de muerte sin tiempo de supervivencia, archivo en `Personajes pasados` y creación de nuevo personaje), con 0 errores de consola/red.
+  * Desplegado Hosting y Firestore Rules en `https://project-zomboid-7812f.web.app`.

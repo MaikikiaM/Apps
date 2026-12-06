@@ -199,7 +199,7 @@ button {
   max-width: 1440px;
   width: 100%;
   margin: 0 auto;
-  padding: 16px;
+  padding: 16px 16px 46px;
 }
 
 .split-layout {
@@ -696,8 +696,8 @@ button {
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  padding: 14px;
-  max-height: calc(100vh - 220px);
+  padding: 14px 14px 20px;
+  max-height: calc(100vh - 260px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;

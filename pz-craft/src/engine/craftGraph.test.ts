@@ -4,6 +4,7 @@ import {
   computeCascadeItemDeletion,
   disconnectIngredientFromRecipe,
   getItemUsageSummary,
+  markSurvivorAsDead,
   normalizeName,
   parseAndValidateBackup,
   upsertIngredientInRecipe,
@@ -400,5 +401,43 @@ describe('craftGraph engine', () => {
 
     expect(updated.ingredients).toHaveLength(4);
     expect(updated.ingredients.find((i) => i.itemId === 'logs')?.quantity).toBe(6);
+  });
+
+  it('exige tiempo de supervivencia al marcar un personaje como muerto y conserva backup completo', () => {
+    const alive = {
+      id: 'chr_1',
+      ownerUid: 'u1',
+      ownerName: 'Miguel',
+      name: 'Superviviente 1',
+      occupation: 'Carpintero',
+      status: 'alive' as const,
+      survivalTime: '',
+      causeOfDeath: '',
+      skills: [{ id: 's1', name: 'Carpentry', level: 4 }],
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    expect(() => markSurvivorAsDead(alive, '   ')).toThrow();
+    const dead = markSurvivorAsDead(alive, '14 días, 5 horas', 'Mordido');
+    expect(dead.status).toBe('dead');
+    expect(dead.survivalTime).toBe('14 días, 5 horas');
+    expect(dead.causeOfDeath).toBe('Mordido');
+    expect(dead.diedAt).toBeTypeOf('number');
+
+    const parsed = parseAndValidateBackup(
+      JSON.stringify({
+        version: 1,
+        items: [],
+        recipes: [],
+        objectives: [{ id: 'obj_1', title: '1x Forge', targetQty: 1, collectedByItem: {}, manualChecks: [] }],
+        skillBooks: [{ id: 'b1', skillName: 'Carpentry', ownedVolumes: [1, 3, 2] }],
+        characters: [dead],
+      })
+    );
+    expect(parsed.objectives).toHaveLength(1);
+    expect(parsed.skillBooks?.[0].ownedVolumes).toEqual([1, 2, 3]);
+    expect(parsed.characters?.[0].status).toBe('dead');
   });
 });

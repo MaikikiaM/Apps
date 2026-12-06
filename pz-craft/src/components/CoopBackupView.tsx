@@ -17,7 +17,15 @@ import {
 } from 'lucide-react';
 import { parseAndValidateBackup } from '../engine/craftGraph';
 import type { LocalNotebookState } from '../services/notebookService';
-import type { Item, NotebookExport, NotebookMeta, Recipe } from '../types/models';
+import type {
+  CraftObjective,
+  Item,
+  NotebookExport,
+  NotebookMeta,
+  Recipe,
+  SkillBook,
+  SurvivorCharacter,
+} from '../types/models';
 
 interface CoopBackupViewProps {
   firebaseReady: boolean;
@@ -27,6 +35,9 @@ interface CoopBackupViewProps {
   cloudNotebooks: NotebookMeta[];
   items: Item[];
   recipes: Recipe[];
+  objectives: CraftObjective[];
+  skillBooks: SkillBook[];
+  characters: SurvivorCharacter[];
   initialJoinCode?: string;
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -48,6 +59,9 @@ export function CoopBackupView({
   cloudNotebooks,
   items,
   recipes,
+  objectives,
+  skillBooks,
+  characters,
   initialJoinCode = '',
   onSignInGoogle,
   onSignOut,
@@ -91,6 +105,9 @@ export function CoopBackupView({
       notebookName: activeNotebook.name,
       items,
       recipes,
+      objectives,
+      skillBooks,
+      characters,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);

@@ -1,23 +1,38 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronRight,
   Edit3,
   GitBranch,
+  Layers,
   Link2,
   ListPlus,
   Maximize2,
   Network,
+  Package,
   Plus,
   Search,
+  Target,
   Trash2,
+  Undo2,
   Unlink,
   Wrench,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { getRecipeCategoryColor, RECIPE_CATEGORIES } from '../constants/presets';
-import { getItemMap, getRecipesProducingItem, normalizeName } from '../engine/craftGraph';
+import {
+  getRecipeCategoryColor,
+  INPUT_USE_SUGGESTIONS,
+  RECIPE_CATEGORIES,
+} from '../constants/presets';
+import {
+  buildCraftPlan,
+  getItemMap,
+  getRecipesProducingItem,
+  normalizeName,
+} from '../engine/craftGraph';
 import {
   buildVisualGraph,
   GRAPH_NODE_HEIGHT,
@@ -25,13 +40,18 @@ import {
   type VisualGraphEdge,
   type VisualGraphNode,
 } from '../engine/visualGraph';
-import type { IngredientRole, Item, Recipe } from '../types/models';
+import type { CraftTreeNode, IngredientRole, Item, Recipe } from '../types/models';
 
 interface BranchCanvasViewProps {
   items: Item[];
   recipes: Recipe[];
   requestedFocus?: { itemId: string; seq: number } | null;
+  canUndo?: boolean;
+  onUndo?: () => Promise<void>;
   onOpenUnifiedCreator: () => void;
+  onUpdateItemStock: (item: Item, nextStock: number) => Promise<void>;
+  onUpdateItemInputUses: (item: Item, nextInputUses: string[]) => Promise<void>;
+  onCreateObjectiveFromRecipe: (recipe: Recipe) => Promise<void>;
   onCreateRootNode: (params: {
     name: string;
     category: string;
@@ -104,7 +124,12 @@ export function BranchCanvasView({
   items,
   recipes,
   requestedFocus,
+  canUndo = false,
+  onUndo,
   onOpenUnifiedCreator,
+  onUpdateItemStock,
+  onUpdateItemInputUses,
+  onCreateObjectiveFromRecipe,
   onCreateRootNode,
   onAddIngredientBranch,
   onAddMultipleIngredients,
@@ -125,7 +150,10 @@ export function BranchCanvasView({
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [zoom, setZoom] = useState(1);
   const [recipeOverrides, setRecipeOverrides] = useState<Record<string, string | 'BASE'>>({});
+  const [collapsedItemIds, setCollapsedItemIds] = useState<string[]>([]);
+  const [nodeSearch, setNodeSearch] = useState('');
   const [actionError, setActionError] = useState('');
+  const [objectiveCreatedBanner, setObjectiveCreatedBanner] = useState('');
 
   // Quick root creator bar
   const [rootName, setRootName] = useState('');
@@ -140,6 +168,7 @@ export function BranchCanvasView({
   const [ingPurpose, setIngPurpose] = useState('');
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  const [customInputUseDraft, setCustomInputUseDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Inspector category / outputPurpose draft synced to selected node
@@ -192,11 +221,41 @@ export function BranchCanvasView({
         focusItemId: effectiveFocusId,
         categoryFilter,
         recipeOverridesByItem: recipeOverrides,
+        collapsedItemIds,
       }),
-    [items, recipes, viewMode, effectiveFocusId, categoryFilter, recipeOverrides]
+    [items, recipes, viewMode, effectiveFocusId, categoryFilter, recipeOverrides, collapsedItemIds]
   );
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
+
+  // Demanda total para el nodo raíz enfocado (para pintar si el stock de base cubre cada rama)
+  const rootDemandMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (viewMode !== 'branch' || !effectiveFocusId) return map;
+    const rootRec =
+      (recipeOverrides[effectiveFocusId] && recipeOverrides[effectiveFocusId] !== 'BASE'
+        ? recipes.find((r) => r.id === recipeOverrides[effectiveFocusId])
+        : undefined) ?? getRecipesProducingItem(recipes, effectiveFocusId)[0];
+    if (!rootRec) return map;
+
+    const plan = buildCraftPlan({
+      rootRecipeId: rootRec.id,
+      targetQuantity: 1,
+      recipeOverridesByItem: recipeOverrides,
+      items,
+      recipes,
+    });
+    if (!plan) return map;
+
+    function visit(node: CraftTreeNode) {
+      for (const ing of node.ingredients) {
+        map.set(ing.ingredient.itemId, (map.get(ing.ingredient.itemId) ?? 0) + ing.neededQty);
+        if (ing.subTree) visit(ing.subTree);
+      }
+    }
+    visit(plan.root);
+    return map;
+  }, [viewMode, effectiveFocusId, recipes, items, recipeOverrides]);
 
   const activeNodeId = useMemo(() => {
     if (selectedNodeId && items.some((i) => i.id === selectedNodeId)) return selectedNodeId;
@@ -212,6 +271,46 @@ export function BranchCanvasView({
     [recipes, activeNodeId]
   );
   const activeRecipe = activeNodeInGraph?.activeRecipe ?? activeNodeRecipes[0] ?? null;
+
+  const activeNodePlan = useMemo(() => {
+    if (!activeRecipe) return null;
+    return buildCraftPlan({
+      rootRecipeId: activeRecipe.id,
+      targetQuantity: 1,
+      recipeOverridesByItem: recipeOverrides,
+      items,
+      recipes,
+    });
+  }, [activeRecipe, recipeOverrides, items, recipes]);
+
+  useEffect(() => {
+    const undoFn = onUndo;
+    if (!undoFn || !canUndo) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      e.preventDefault();
+      void undoFn!();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onUndo, canUndo]);
+
+  function centerCameraOnNode(nodeId: string) {
+    const node = nodeById.get(nodeId);
+    const el = scrollContainerRef.current;
+    if (!node || !el) return;
+    const targetLeft = Math.max(0, node.x * zoom - el.clientWidth / 2 + (GRAPH_NODE_WIDTH * zoom) / 2);
+    const targetTop = Math.max(0, node.y * zoom - el.clientHeight / 2 + (GRAPH_NODE_HEIGHT * zoom) / 2);
+    el.scrollTo({ left: targetLeft, top: targetTop, behavior: 'smooth' });
+  }
+
+  function toggleCollapseNode(itemId: string) {
+    setCollapsedItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  }
 
   useEffect(() => {
     if (!requestedFocus) return;
@@ -347,9 +446,16 @@ export function BranchCanvasView({
     });
   }
 
+  const nodeSearchMatches = useMemo(() => {
+    const q = normalizeName(nodeSearch);
+    if (!q) return [];
+    return graph.nodes.filter((n) => n.item.normalizedName.includes(q)).slice(0, 6);
+  }, [nodeSearch, graph.nodes]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {actionError && <div className="error-banner">{actionError}</div>}
+      {objectiveCreatedBanner && <div className="success-banner">{objectiveCreatedBanner}</div>}
 
       {/* Barra superior del mapa */}
       <div className="panel" style={{ padding: 12 }}>
@@ -454,9 +560,78 @@ export function BranchCanvasView({
                 </option>
               ))}
             </select>
+
+            <div style={{ position: 'relative', minWidth: 165 }}>
+              <input
+                className="input"
+                style={{ padding: '5px 8px', fontSize: '0.8rem' }}
+                value={nodeSearch}
+                onChange={(e) => setNodeSearch(e.target.value)}
+                placeholder="Ir a nodo en mapa..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && nodeSearchMatches[0]) {
+                    e.preventDefault();
+                    const hit = nodeSearchMatches[0];
+                    setSelectedNodeId(hit.id);
+                    centerCameraOnNode(hit.id);
+                    setNodeSearch('');
+                  }
+                }}
+              />
+              {nodeSearchMatches.length > 0 && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    right: 0,
+                    zIndex: 30,
+                    background: 'var(--bg-panel)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 6,
+                    marginTop: 2,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {nodeSearchMatches.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      style={{
+                        textAlign: 'left',
+                        background: 'none',
+                        border: 'none',
+                        padding: '6px 8px',
+                        fontSize: '0.8rem',
+                        borderBottom: '1px solid var(--border)',
+                      }}
+                      onClick={() => {
+                        setSelectedNodeId(m.id);
+                        centerCameraOnNode(m.id);
+                        setNodeSearch('');
+                      }}
+                    >
+                      {m.item.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="inline-row">
+            {onUndo && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!canUndo || submitting}
+                title="Deshacer último cambio (Ctrl+Z)"
+                onClick={() => void runSafely(onUndo)}
+              >
+                <Undo2 size={13} /> Deshacer
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"
@@ -686,6 +861,10 @@ export function BranchCanvasView({
                     : '#64748b';
                   const isSelected = activeNodeId === node.id;
                   const isFocus = effectiveFocusId === node.id && viewMode === 'branch';
+                  const stockQty = node.item.stockCount ?? 0;
+                  const neededQty = rootDemandMap.get(node.id) ?? 0;
+                  const isCoveredInBase = neededQty > 0 && stockQty >= neededQty;
+                  const isPartialInBase = neededQty > 0 && stockQty > 0 && stockQty < neededQty;
 
                   return (
                     <div
@@ -697,6 +876,13 @@ export function BranchCanvasView({
                         width: GRAPH_NODE_WIDTH,
                         minHeight: GRAPH_NODE_HEIGHT,
                         borderTop: `3px solid ${catColor}`,
+                        borderColor: isSelected
+                          ? undefined
+                          : isCoveredInBase
+                          ? 'rgba(132, 204, 22, 0.75)'
+                          : isPartialInBase
+                          ? 'rgba(245, 158, 11, 0.55)'
+                          : undefined,
                       }}
                       onClick={() => focusNodeForBranching(node.id, false)}
                     >
@@ -724,6 +910,21 @@ export function BranchCanvasView({
                           {cat}
                         </span>
                         <div className="inline-row" style={{ gap: 4 }}>
+                          {(neededQty > 0 || stockQty > 0) && (
+                            <span
+                              className={`badge ${
+                                isCoveredInBase
+                                  ? 'badge-lime'
+                                  : isPartialInBase || stockQty > 0
+                                  ? 'badge-amber'
+                                  : ''
+                              }`}
+                              title="Stock en base"
+                            >
+                              <Package size={10} />{' '}
+                              {neededQty > 0 ? `${stockQty}/${neededQty}` : stockQty}
+                            </span>
+                          )}
                           {node.usedInCount > 1 && (
                             <span className="badge badge-amber" title="Conectado en múltiples recetas">
                               <Link2 size={10} /> {node.usedInCount}
@@ -784,6 +985,24 @@ export function BranchCanvasView({
                         </button>
 
                         <div className="inline-row" style={{ gap: 3 }}>
+                          {node.hasChildren && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '3px 6px' }}
+                              title={node.isCollapsed ? 'Expandir sub-ramas' : 'Colapsar sub-ramas'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCollapseNode(node.id);
+                              }}
+                            >
+                              {node.isCollapsed ? (
+                                <ChevronRight size={12} />
+                              ) : (
+                                <ChevronDown size={12} />
+                              )}
+                            </button>
+                          )}
                           {viewMode === 'network' && (
                             <button
                               type="button"
@@ -929,6 +1148,100 @@ export function BranchCanvasView({
                           }
                         }}
                         placeholder="Ej. Fundir metales / Arma ligera..."
+                      />
+                    </div>
+                  </div>
+
+                  {/* Stock en base directo */}
+                  <div
+                    className="inline-row"
+                    style={{ justifyContent: 'space-between', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}
+                  >
+                    <span className="field-label">Stock en base</span>
+                    <div className="stepper">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runSafely(() =>
+                            onUpdateItemStock(activeItem, Math.max(0, (activeItem.stockCount ?? 0) - 1))
+                          )
+                        }
+                      >
+                        -
+                      </button>
+                      <span>{activeItem.stockCount ?? 0}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runSafely(() =>
+                            onUpdateItemStock(activeItem, (activeItem.stockCount ?? 0) + 1)
+                          )
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Usos como Input directo */}
+                  <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                    <div className="field-label" style={{ marginBottom: 4 }}>
+                      ¿Para qué sirve como Input?
+                    </div>
+                    <div className="badge-row" style={{ marginBottom: 6 }}>
+                      {INPUT_USE_SUGGESTIONS.slice(0, 5).map((u) => {
+                        const active = activeItem.inputUses.includes(u);
+                        return (
+                          <button
+                            key={u}
+                            type="button"
+                            className={`chip-btn ${active ? 'active' : ''}`}
+                            onClick={() => {
+                              const next = active
+                                ? activeItem.inputUses.filter((x) => x !== u)
+                                : [...activeItem.inputUses, u];
+                              void runSafely(() => onUpdateItemInputUses(activeItem, next));
+                            }}
+                          >
+                            {u}
+                          </button>
+                        );
+                      })}
+                      {activeItem.inputUses
+                        .filter((u) => !(INPUT_USE_SUGGESTIONS as readonly string[]).slice(0, 5).includes(u))
+                        .map((custom) => (
+                          <button
+                            key={custom}
+                            type="button"
+                            className="chip-btn active"
+                            onClick={() => {
+                              const next = activeItem.inputUses.filter((x) => x !== custom);
+                              void runSafely(() => onUpdateItemInputUses(activeItem, next));
+                            }}
+                          >
+                            {custom} ×
+                          </button>
+                        ))}
+                    </div>
+                    <div className="inline-row" style={{ gap: 6 }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, padding: '4px 7px', fontSize: '0.77rem' }}
+                        value={customInputUseDraft}
+                        onChange={(e) => setCustomInputUseDraft(e.target.value)}
+                        placeholder="Otro uso como input..."
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && customInputUseDraft.trim()) {
+                            e.preventDefault();
+                            const val = customInputUseDraft.trim();
+                            if (!activeItem.inputUses.includes(val)) {
+                              void runSafely(() =>
+                                onUpdateItemInputUses(activeItem, [...activeItem.inputUses, val])
+                              );
+                            }
+                            setCustomInputUseDraft('');
+                          }
+                        }}
                       />
                     </div>
                   </div>
@@ -1176,6 +1489,61 @@ export function BranchCanvasView({
                     </form>
                   )}
                 </div>
+
+                {/* Mini-resumen de materiales base totales + Fijar como objetivo */}
+                {activeRecipe && activeNodePlan && (
+                  <div className="section-box" style={{ marginBottom: 0 }}>
+                    <div className="panel-header" style={{ marginBottom: 6 }}>
+                      <div className="section-label" style={{ color: 'var(--amber)', marginBottom: 0 }}>
+                        <Layers size={12} /> Total base para 1×
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ padding: '3px 8px', fontSize: '0.73rem' }}
+                        onClick={() =>
+                          void runSafely(async () => {
+                            await onCreateObjectiveFromRecipe(activeRecipe);
+                            setObjectiveCreatedBanner(
+                              `Objetivo "${activeRecipe.title}" añadido en Objetivos.`
+                            );
+                            window.setTimeout(() => setObjectiveCreatedBanner(''), 3000);
+                          })
+                        }
+                      >
+                        <Target size={12} /> Fijar objetivo
+                      </button>
+                    </div>
+                    {activeNodePlan.baseMaterials.length === 0 ? (
+                      <div className="dim">Sin materiales base calculados todavía.</div>
+                    ) : (
+                      <div className="badge-row">
+                        {activeNodePlan.baseMaterials.map((m) => {
+                          const stock = m.item?.stockCount ?? 0;
+                          const ok = stock >= m.totalQuantity;
+                          return (
+                            <span
+                              key={m.itemId}
+                              className={`badge ${ok ? 'badge-lime' : ''}`}
+                              title={`En base: ${stock}`}
+                            >
+                              {m.totalQuantity}× {m.item?.name ?? m.itemId}
+                              {stock > 0 ? ` (${stock})` : ''}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {activeNodePlan.requiredTools.length > 0 && (
+                      <div className="dim" style={{ marginTop: 6 }}>
+                        Herramientas:{' '}
+                        {activeNodePlan.requiredTools
+                          .map((t) => `${t.minQuantity}× ${t.item?.name ?? t.itemId}`)
+                          .join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Conectar este nodo hacia arriba (en qué se usa) */}
                 <div className="section-box" style={{ marginBottom: 0 }}>

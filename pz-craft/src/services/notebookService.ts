@@ -13,7 +13,15 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { createId } from '../engine/craftGraph';
-import type { Item, NotebookExport, NotebookMeta, Recipe } from '../types/models';
+import type {
+  CraftObjective,
+  Item,
+  NotebookExport,
+  NotebookMeta,
+  Recipe,
+  SkillBook,
+  SurvivorCharacter,
+} from '../types/models';
 import { getFirebaseServices } from './firebaseClient';
 
 const LEGACY_LOCAL_KEY = 'pz_craft_local_notebook_v1';
@@ -40,6 +48,9 @@ export interface LocalNotebookState {
   meta: NotebookMeta;
   items: Item[];
   recipes: Recipe[];
+  objectives: CraftObjective[];
+  skillBooks: SkillBook[];
+  characters: SurvivorCharacter[];
 }
 
 export function createLocalNotebookState(name: string, id?: string): LocalNotebookState {
@@ -54,6 +65,9 @@ export function createLocalNotebookState(name: string, id?: string): LocalNotebo
     },
     items: [],
     recipes: [],
+    objectives: [],
+    skillBooks: [],
+    characters: [],
   };
 }
 
@@ -73,6 +87,9 @@ export function loadLocalNotebooks(): LocalNotebookState[] {
           },
           items: Array.isArray(nb.items) ? nb.items : [],
           recipes: Array.isArray(nb.recipes) ? nb.recipes : [],
+          objectives: Array.isArray(nb.objectives) ? nb.objectives : [],
+          skillBooks: Array.isArray(nb.skillBooks) ? nb.skillBooks : [],
+          characters: Array.isArray(nb.characters) ? nb.characters : [],
         }));
       }
     }
@@ -92,6 +109,9 @@ export function loadLocalNotebooks(): LocalNotebookState[] {
             },
             items: parsedV1.items,
             recipes: parsedV1.recipes,
+            objectives: [],
+            skillBooks: [],
+            characters: [],
           },
         ];
       }
@@ -156,9 +176,14 @@ export function subscribeUserCloudNotebooks(
 
 export function subscribeCloudNotebookContent(
   notebookId: string,
-  onItems: (items: Item[]) => void,
-  onRecipes: (recipes: Recipe[]) => void,
-  onError: (err: Error) => void
+  callbacks: {
+    onItems: (items: Item[]) => void;
+    onRecipes: (recipes: Recipe[]) => void;
+    onObjectives: (objectives: CraftObjective[]) => void;
+    onSkillBooks: (books: SkillBook[]) => void;
+    onCharacters: (characters: SurvivorCharacter[]) => void;
+    onError: (err: Error) => void;
+  }
 ): () => void {
   const services = getFirebaseServices();
   if (!services) return () => {};
@@ -168,9 +193,9 @@ export function subscribeCloudNotebookContent(
     (snap) => {
       const items = snap.docs.map((d) => d.data() as Item);
       items.sort((a, b) => a.name.localeCompare(b.name, 'es'));
-      onItems(items);
+      callbacks.onItems(items);
     },
-    (err) => onError(err)
+    (err) => callbacks.onError(err)
   );
 
   const unsubRecipes = onSnapshot(
@@ -178,14 +203,47 @@ export function subscribeCloudNotebookContent(
     (snap) => {
       const recipes = snap.docs.map((d) => d.data() as Recipe);
       recipes.sort((a, b) => b.updatedAt - a.updatedAt);
-      onRecipes(recipes);
+      callbacks.onRecipes(recipes);
     },
-    (err) => onError(err)
+    (err) => callbacks.onError(err)
+  );
+
+  const unsubObjectives = onSnapshot(
+    collection(services.db, 'notebooks', notebookId, 'objectives'),
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as CraftObjective);
+      list.sort((a, b) => Number(a.completed) - Number(b.completed) || b.updatedAt - a.updatedAt);
+      callbacks.onObjectives(list);
+    },
+    (err) => callbacks.onError(err)
+  );
+
+  const unsubBooks = onSnapshot(
+    collection(services.db, 'notebooks', notebookId, 'skillBooks'),
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as SkillBook);
+      list.sort((a, b) => a.skillName.localeCompare(b.skillName, 'es'));
+      callbacks.onSkillBooks(list);
+    },
+    (err) => callbacks.onError(err)
+  );
+
+  const unsubChars = onSnapshot(
+    collection(services.db, 'notebooks', notebookId, 'characters'),
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as SurvivorCharacter);
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      callbacks.onCharacters(list);
+    },
+    (err) => callbacks.onError(err)
   );
 
   return () => {
     unsubItems();
     unsubRecipes();
+    unsubObjectives();
+    unsubBooks();
+    unsubChars();
   };
 }
 
@@ -277,6 +335,57 @@ export async function deleteCloudRecipe(notebookId: string, recipeId: string): P
   await deleteDoc(doc(services.db, 'notebooks', notebookId, 'recipes', recipeId));
 }
 
+export async function saveCloudObjective(
+  notebookId: string,
+  objective: CraftObjective
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await setDoc(
+    doc(services.db, 'notebooks', notebookId, 'objectives', objective.id),
+    stripUndefined(objective)
+  );
+}
+
+export async function deleteCloudObjective(notebookId: string, objectiveId: string): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await deleteDoc(doc(services.db, 'notebooks', notebookId, 'objectives', objectiveId));
+}
+
+export async function saveCloudSkillBook(notebookId: string, book: SkillBook): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await setDoc(
+    doc(services.db, 'notebooks', notebookId, 'skillBooks', book.id),
+    stripUndefined(book)
+  );
+}
+
+export async function deleteCloudSkillBook(notebookId: string, bookId: string): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await deleteDoc(doc(services.db, 'notebooks', notebookId, 'skillBooks', bookId));
+}
+
+export async function saveCloudCharacter(
+  notebookId: string,
+  character: SurvivorCharacter
+): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await setDoc(
+    doc(services.db, 'notebooks', notebookId, 'characters', character.id),
+    stripUndefined(character)
+  );
+}
+
+export async function deleteCloudCharacter(notebookId: string, characterId: string): Promise<void> {
+  const services = getFirebaseServices();
+  if (!services) throw new Error('Firebase no está configurado.');
+  await deleteDoc(doc(services.db, 'notebooks', notebookId, 'characters', characterId));
+}
+
 export async function importBackupToCloudNotebook(
   notebookId: string,
   backup: NotebookExport
@@ -284,7 +393,7 @@ export async function importBackupToCloudNotebook(
   const services = getFirebaseServices();
   if (!services) throw new Error('Firebase no está configurado.');
 
-  const ops: Array<{ ref: ReturnType<typeof doc>; data: Item | Recipe }> = [
+  const ops: Array<{ ref: ReturnType<typeof doc>; data: unknown }> = [
     ...backup.items.map((it) => ({
       ref: doc(services.db, 'notebooks', notebookId, 'items', it.id),
       data: stripUndefined(it),
@@ -292,6 +401,14 @@ export async function importBackupToCloudNotebook(
     ...backup.recipes.map((r) => ({
       ref: doc(services.db, 'notebooks', notebookId, 'recipes', r.id),
       data: stripUndefined(r),
+    })),
+    ...(backup.objectives ?? []).map((o) => ({
+      ref: doc(services.db, 'notebooks', notebookId, 'objectives', o.id),
+      data: stripUndefined(o),
+    })),
+    ...(backup.skillBooks ?? []).map((b) => ({
+      ref: doc(services.db, 'notebooks', notebookId, 'skillBooks', b.id),
+      data: stripUndefined(b),
     })),
   ];
 

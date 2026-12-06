@@ -40,6 +40,22 @@ service cloud.firestore {
       match /recipes/{recipeId} {
         allow read, write: if isNotebookMember(notebookId);
       }
+
+      match /objectives/{objectiveId} {
+        allow read, write: if isNotebookMember(notebookId);
+      }
+
+      match /skillBooks/{bookId} {
+        allow read, write: if isNotebookMember(notebookId);
+      }
+
+      match /characters/{characterId} {
+        allow read: if isNotebookMember(notebookId);
+        allow create: if isNotebookMember(notebookId) &&
+          request.resource.data.ownerUid == request.auth.uid;
+        allow update, delete: if isNotebookMember(notebookId) &&
+          resource.data.ownerUid == request.auth.uid;
+      }
     }
 
     match /invites/{inviteCode} {

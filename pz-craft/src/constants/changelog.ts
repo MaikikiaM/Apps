@@ -7,6 +7,16 @@ export interface ChangelogEntry {
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0',
+    title: 'Objetivos, Stock en Base, Libros de Habilidades y Supervivientes Coop',
+    changes: [
+      'Nueva pestaña Objetivos: fija recetas o checklists manuales y registra cuánto lleváis recolectado en tiempo real.',
+      'Nueva pestaña Base y Libros: gestión rápida de stock en base (reflejado con colores en el Mapa de Ramas) y matriz de volúmenes 1–5 de libros de habilidades.',
+      'Nueva pestaña Supervivientes: registra las habilidades (0–10) de tu personaje actual, consulta en solo lectura los personajes actuales y pasados de tu colega Coop, y exige registrar el tiempo de supervivencia al marcar como muerto antes de crear uno nuevo.',
+      'Mapa de Ramas mejorado: mini-resumen de materiales base en el inspector, buscador de nodos con auto-centrado, colapso de sub-ramas (+/-), edición directa de inputUses y botón Deshacer (Ctrl+Z).',
+    ],
+  },
+  {
     version: '1.5.0',
     title: 'Creador multi-ingrediente e Inspector lateral',
     changes: [

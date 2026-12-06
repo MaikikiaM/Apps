@@ -2,12 +2,15 @@ import type {
   AggregatedMaterial,
   AggregatedTool,
   CraftIngredientNode,
+  CraftObjective,
   CraftPlanSummary,
   CraftTreeNode,
   Item,
   ItemUsageSummary,
   NotebookExport,
   Recipe,
+  SkillBook,
+  SurvivorCharacter,
 } from '../types/models';
 
 /**
@@ -385,12 +388,100 @@ export function parseAndValidateBackup(rawJson: string): NotebookExport {
       updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : now,
     }));
 
+  const objectives: CraftObjective[] = Array.isArray(parsed.objectives)
+    ? parsed.objectives
+        .filter((o): o is CraftObjective => Boolean(o && typeof o.id === 'string' && typeof o.title === 'string'))
+        .map((o) => ({
+          id: o.id,
+          title: o.title.trim() || 'Objetivo',
+          recipeId: typeof o.recipeId === 'string' ? o.recipeId : undefined,
+          targetQty: typeof o.targetQty === 'number' && o.targetQty > 0 ? o.targetQty : 1,
+          collectedByItem:
+            o.collectedByItem && typeof o.collectedByItem === 'object' ? o.collectedByItem : {},
+          manualChecks: Array.isArray(o.manualChecks) ? o.manualChecks : [],
+          completed: Boolean(o.completed),
+          notes: typeof o.notes === 'string' ? o.notes : '',
+          createdBy: typeof o.createdBy === 'string' ? o.createdBy : undefined,
+          createdAt: typeof o.createdAt === 'number' ? o.createdAt : now,
+          updatedAt: typeof o.updatedAt === 'number' ? o.updatedAt : now,
+        }))
+    : [];
+
+  const skillBooks: SkillBook[] = Array.isArray(parsed.skillBooks)
+    ? parsed.skillBooks
+        .filter((b): b is SkillBook => Boolean(b && typeof b.id === 'string' && typeof b.skillName === 'string'))
+        .map((b) => ({
+          id: b.id,
+          skillName: b.skillName.trim(),
+          normalizedSkillName: normalizeName(b.skillName),
+          ownedVolumes: Array.isArray(b.ownedVolumes)
+            ? Array.from(new Set(b.ownedVolumes.filter((v) => typeof v === 'number' && v > 0))).sort(
+                (a, b2) => a - b2
+              )
+            : [],
+          extraNotes: typeof b.extraNotes === 'string' ? b.extraNotes : '',
+          updatedAt: typeof b.updatedAt === 'number' ? b.updatedAt : now,
+        }))
+    : [];
+
+  const characters: SurvivorCharacter[] = Array.isArray(parsed.characters)
+    ? parsed.characters
+        .filter((c): c is SurvivorCharacter => Boolean(c && typeof c.id === 'string' && typeof c.name === 'string'))
+        .map((c) => ({
+          id: c.id,
+          ownerUid: typeof c.ownerUid === 'string' ? c.ownerUid : 'local-player',
+          ownerName: typeof c.ownerName === 'string' ? c.ownerName : 'Superviviente',
+          name: c.name.trim(),
+          occupation: typeof c.occupation === 'string' ? c.occupation : '',
+          status: c.status === 'dead' ? 'dead' : 'alive',
+          survivalTime: typeof c.survivalTime === 'string' ? c.survivalTime : '',
+          causeOfDeath: typeof c.causeOfDeath === 'string' ? c.causeOfDeath : '',
+          skills: Array.isArray(c.skills)
+            ? c.skills.map((s) => ({
+                id: typeof s.id === 'string' ? s.id : createId('skl'),
+                name: typeof s.name === 'string' ? s.name : '',
+                level: typeof s.level === 'number' ? Math.max(0, Math.min(10, s.level)) : 0,
+              }))
+            : [],
+          notes: typeof c.notes === 'string' ? c.notes : '',
+          createdAt: typeof c.createdAt === 'number' ? c.createdAt : now,
+          diedAt: typeof c.diedAt === 'number' ? c.diedAt : undefined,
+          updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : now,
+        }))
+    : [];
+
   return {
     version: 1,
     exportedAt: typeof parsed.exportedAt === 'number' ? parsed.exportedAt : now,
     notebookName: typeof parsed.notebookName === 'string' ? parsed.notebookName : 'Cuaderno importado',
     items,
     recipes,
+    objectives,
+    skillBooks,
+    characters,
+  };
+}
+
+/**
+ * Marca un personaje activo como muerto exigiendo un tiempo de supervivencia válido.
+ */
+export function markSurvivorAsDead(
+  character: SurvivorCharacter,
+  survivalTime: string,
+  causeOfDeath = ''
+): SurvivorCharacter {
+  const cleanSurvival = survivalTime.trim();
+  if (!cleanSurvival) {
+    throw new Error('Debes indicar el tiempo de supervivencia antes de marcar el personaje como muerto.');
+  }
+  const now = Date.now();
+  return {
+    ...character,
+    status: 'dead',
+    survivalTime: cleanSurvival,
+    causeOfDeath: causeOfDeath.trim(),
+    diedAt: now,
+    updatedAt: now,
   };
 }
 

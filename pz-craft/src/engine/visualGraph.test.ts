@@ -152,4 +152,54 @@ describe('buildVisualGraph', () => {
     expect(net.nodes).toHaveLength(2);
     expect(net.edges).toHaveLength(2);
   });
+
+  it('oculta sub-ramas cuando un nodo está colapsado', () => {
+    const forge = item('forge', 'Primitive Forge');
+    const bucket = item('bucket', 'Bucket of Clay');
+    const clay = item('clay', 'Clay', true);
+
+    const rForge: Recipe = {
+      id: 'rForge',
+      title: 'Primitive Forge',
+      category: 'Building',
+      outputs: [{ itemId: 'forge', quantity: 1, isPrimary: true }],
+      outputPurpose: '',
+      outputTags: [],
+      ingredients: [{ id: '1', role: 'consumable', itemId: 'bucket', alternativeItemIds: [], quantity: 1, purposeNote: '' }],
+      station: '',
+      skillRequirement: '',
+      magazineOrBook: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const rBucket: Recipe = {
+      id: 'rBucket',
+      title: 'Bucket of Clay',
+      category: 'Crafting',
+      outputs: [{ itemId: 'bucket', quantity: 1, isPrimary: true }],
+      outputPurpose: '',
+      outputTags: [],
+      ingredients: [{ id: '2', role: 'consumable', itemId: 'clay', alternativeItemIds: [], quantity: 3, purposeNote: '' }],
+      station: '',
+      skillRequirement: '',
+      magazineOrBook: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const collapsed = buildVisualGraph({
+      items: [forge, bucket, clay],
+      recipes: [rForge, rBucket],
+      mode: 'branch',
+      focusItemId: 'forge',
+      collapsedItemIds: ['bucket'],
+    });
+
+    expect(collapsed.nodes.map((n) => n.id)).toEqual(['forge', 'bucket']);
+    const bucketNode = collapsed.nodes.find((n) => n.id === 'bucket')!;
+    expect(bucketNode.hasChildren).toBe(true);
+    expect(bucketNode.isCollapsed).toBe(true);
+  });
 });
