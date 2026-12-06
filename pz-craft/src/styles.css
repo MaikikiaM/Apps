@@ -710,18 +710,36 @@ button {
   }
 }
 
+@keyframes neonVersionGlow {
+  0%,
+  100% {
+    border-color: #22d3ee;
+    color: #67e8f9;
+    text-shadow: 0 0 8px rgba(34, 211, 238, 0.9), 0 0 16px rgba(34, 211, 238, 0.5);
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.55), 0 0 20px rgba(232, 121, 249, 0.35);
+  }
+  50% {
+    border-color: #e879f9;
+    color: #bef264;
+    text-shadow: 0 0 8px rgba(163, 230, 53, 0.9), 0 0 16px rgba(232, 121, 249, 0.6);
+    box-shadow: 0 0 12px rgba(232, 121, 249, 0.6), 0 0 22px rgba(163, 230, 53, 0.38);
+  }
+}
+
 .app-version-corner {
   position: fixed;
   right: 12px;
   bottom: 8px;
   z-index: 20;
   pointer-events: none;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: rgba(13, 18, 16, 0.82);
-  color: var(--text-dim);
+  border: 1.5px solid #22d3ee;
+  background: linear-gradient(135deg, rgba(13, 24, 28, 0.92), rgba(28, 12, 34, 0.92));
+  color: #67e8f9;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.72rem;
-  letter-spacing: 0.03em;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  animation: neonVersionGlow 3.2s ease-in-out infinite;
 }

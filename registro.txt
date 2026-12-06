@@ -1590,3 +1590,14 @@ SESIÓN: 06/12/2026 - INDICADOR DE VERSIÓN EN ESQUINA (PZ-CRAFT v1.5.1)
 - Verificación:
   * `npm.cmd test`: 11/11 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - ESTILO NEÓN EN INSIGNIA DE VERSIÓN (PZ-CRAFT v1.5.2)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 02:05]: "que salga con colores neon"
+- Cambios Implementados:
+  * `pz-craft/src/styles.css` y `pz-craft/package.json` (`1.5.2`): Añadida animación neón cian/lima/magenta (`@keyframes neonVersionGlow`) con brillo luminoso en la insignia de versión.
+- Verificación:
+  * `npm.cmd test`: 11/11 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
