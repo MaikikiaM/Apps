@@ -1551,3 +1551,16 @@ SESIÓN: 06/12/2026 - POPOVER DIRECTO "+" EN NODOS Y CENTRADO MULTI-RAMA (v1.3.0
 - Verificación:
   * `npm.cmd test`: 8/8 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - MULTI-CUADERNO LOCAL Y COOPERATIVO CON SELECTOR EN CABECERA (v1.4.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 01:05]: "Y no deberia funcionar por cuadernos locales que se suben, sino simplemente deberias poder tener varios cuadernos y eliges a cual te metes: local, cooperativo 1, local 2, cooperativo 2..."
+- Cambios Implementados:
+  * `src/services/notebookService.ts` y `src/services/notebookService.test.ts`: Soporte de múltiples cuadernos locales (`pz_craft_local_library_v2`) con migración automática desde `v1`, creación, renombrado y borrado.
+  * `src/components/CoopBackupView.tsx`: Reorganizada la pestaña como `Cuadernos y Backup` con listas independientes de cuadernos Locales y Cooperativos 24/7 (eliminado el flujo de "subir local a coop").
+  * `src/App.tsx`: Selector directo en la cabecera superior (`[Local] ...` / `[Coop 24/7] ...`) para cambiar entre cualquier cuaderno en un clic desde cualquier pantalla.
+- Verificación:
+  * `npm.cmd test`: 3/3 archivos, 10/10 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.

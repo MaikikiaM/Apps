@@ -5,33 +5,38 @@ import {
   CloudOff,
   Copy,
   Download,
+  Edit3,
+  HardDrive,
   LogIn,
   LogOut,
   Plus,
+  Trash2,
   Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { parseAndValidateBackup } from '../engine/craftGraph';
+import type { LocalNotebookState } from '../services/notebookService';
 import type { Item, NotebookExport, NotebookMeta, Recipe } from '../types/models';
 
 interface CoopBackupViewProps {
   firebaseReady: boolean;
   user: User | null;
   activeNotebook: NotebookMeta;
+  localNotebooks: LocalNotebookState[];
   cloudNotebooks: NotebookMeta[];
   items: Item[];
   recipes: Recipe[];
-  localItemsCount: number;
-  localRecipesCount: number;
   initialJoinCode?: string;
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onSelectLocal: () => void;
-  onSelectCloudNotebook: (notebookId: string) => void;
+  onSelectLocalNotebook: (localId: string) => void;
+  onCreateLocalNotebook: (name: string) => void;
+  onRenameLocalNotebook: (localId: string, newName: string) => void;
+  onDeleteLocalNotebook: (localId: string) => void;
+  onSelectCloudNotebook: (cloudId: string) => void;
   onCreateCloudNotebook: (name: string) => Promise<void>;
   onJoinCloudNotebook: (code: string) => Promise<void>;
-  onUploadLocalToActiveCloud: () => Promise<void>;
   onImportBackup: (backup: NotebookExport) => Promise<void>;
 }
 
@@ -39,22 +44,27 @@ export function CoopBackupView({
   firebaseReady,
   user,
   activeNotebook,
+  localNotebooks,
   cloudNotebooks,
   items,
   recipes,
-  localItemsCount,
-  localRecipesCount,
   initialJoinCode = '',
   onSignInGoogle,
   onSignOut,
-  onSelectLocal,
+  onSelectLocalNotebook,
+  onCreateLocalNotebook,
+  onRenameLocalNotebook,
+  onDeleteLocalNotebook,
   onSelectCloudNotebook,
   onCreateCloudNotebook,
   onJoinCloudNotebook,
-  onUploadLocalToActiveCloud,
   onImportBackup,
 }: CoopBackupViewProps) {
-  const [newNotebookName, setNewNotebookName] = useState('');
+  const [newLocalName, setNewLocalName] = useState('');
+  const [renamingLocalId, setRenamingLocalId] = useState<string | null>(null);
+  const [renameLocalText, setRenameLocalText] = useState('');
+
+  const [newCloudName, setNewCloudName] = useState('');
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -100,13 +110,13 @@ export function CoopBackupView({
     await runAction(async () => {
       const backup = parseAndValidateBackup(text);
       await onImportBackup(backup);
-    }, 'Backup importado correctamente en el cuaderno activo.');
+    }, `Backup importado dentro de "${activeNotebook.name}".`);
   }
 
   async function copyInvite(code: string) {
     const shareUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(code)}`;
     await navigator.clipboard.writeText(shareUrl);
-    setStatusMsg(`Enlace de invitación copiado (${code}). Mándaselo a tu amigo.`);
+    setStatusMsg(`Enlace de invitación copiado (${code}). Pásaselo a tu amigo.`);
   }
 
   return (
@@ -114,7 +124,136 @@ export function CoopBackupView({
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
       {statusMsg && <div className="success-banner">{statusMsg}</div>}
 
-      {/* Estado de nube 24/7 */}
+      {/* CUADERNOS LOCALES */}
+      <div className="panel">
+        <div className="panel-header">
+          <h2 className="panel-title">
+            <HardDrive size={18} style={{ color: 'var(--amber)' }} />
+            Cuadernos Locales (en este navegador)
+          </h2>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+          {localNotebooks.map((nb) => {
+            const isActive = activeNotebook.mode === 'local' && activeNotebook.id === nb.meta.id;
+            const isRenaming = renamingLocalId === nb.meta.id;
+
+            return (
+              <div
+                key={nb.meta.id}
+                className={`list-card ${isActive ? 'selected' : ''}`}
+                style={{ cursor: 'pointer' }}
+                onClick={() => {
+                  if (!isRenaming) onSelectLocalNotebook(nb.meta.id);
+                }}
+              >
+                <div className="list-card-top">
+                  {isRenaming ? (
+                    <div
+                      className="inline-row"
+                      style={{ flex: 1 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        className="input"
+                        style={{ flex: 1 }}
+                        value={renameLocalText}
+                        onChange={(e) => setRenameLocalText(e.target.value)}
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && renameLocalText.trim()) {
+                            onRenameLocalNotebook(nb.meta.id, renameLocalText.trim());
+                            setRenamingLocalId(null);
+                          } else if (e.key === 'Escape') {
+                            setRenamingLocalId(null);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          if (renameLocalText.trim()) {
+                            onRenameLocalNotebook(nb.meta.id, renameLocalText.trim());
+                            setRenamingLocalId(null);
+                          }
+                        }}
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="list-card-title">{nb.meta.name}</span>
+                  )}
+
+                  <div className="inline-row">
+                    <span className="badge">
+                      {nb.items.length} objetos · {nb.recipes.length} recetas
+                    </span>
+                    {isActive && <span className="badge badge-amber">Activo</span>}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title="Renombrar"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRenamingLocalId(nb.meta.id);
+                        setRenameLocalText(nb.meta.name);
+                      }}
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                    {localNotebooks.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        title="Eliminar cuaderno local"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteLocalNotebook(nb.meta.id);
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="inline-row">
+          <input
+            className="input"
+            style={{ flex: 1 }}
+            value={newLocalName}
+            onChange={(e) => setNewLocalName(e.target.value)}
+            placeholder={`Nuevo cuaderno local (ej. Local ${localNotebooks.length + 1})...`}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && newLocalName.trim()) {
+                onCreateLocalNotebook(newLocalName.trim());
+                setNewLocalName('');
+                setStatusMsg('Cuaderno local creado y activado.');
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              const name = newLocalName.trim() || `Local ${localNotebooks.length + 1}`;
+              onCreateLocalNotebook(name);
+              setNewLocalName('');
+              setStatusMsg(`Cuaderno "${name}" creado y activado.`);
+            }}
+          >
+            <Plus size={15} /> Crear Local
+          </button>
+        </div>
+      </div>
+
+      {/* CUADERNOS COOPERATIVOS 24/7 */}
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">
@@ -123,7 +262,7 @@ export function CoopBackupView({
             ) : (
               <CloudOff size={18} style={{ color: 'var(--amber)' }} />
             )}
-            Sincronización 24/7 Coop (Firebase Spark — $0/mes)
+            Cuadernos Cooperativos 24/7 (en la nube)
           </h2>
           {user && (
             <button
@@ -139,21 +278,14 @@ export function CoopBackupView({
 
         {!firebaseReady ? (
           <div className="section-box" style={{ marginBottom: 0 }}>
-            <p style={{ marginTop: 0 }}>
-              Ahora mismo estás usando el <strong>Modo Local</strong> (todo se guarda en tu navegador y puedes exportar/importar JSON).
-              Para activar el modo <strong>Coop 24/7 en la nube</strong> con tu amigo a coste <strong>$0/mes</strong>:
+            <p className="muted" style={{ margin: 0 }}>
+              Firebase no está configurado en este entorno. Los cuadernos locales siguen funcionando sin conexión.
             </p>
-            <ol className="muted" style={{ paddingLeft: 20, marginBottom: 0 }}>
-              <li>Crea un proyecto gratis en Firebase Console (plan <strong>Spark</strong>, sin tarjeta).</li>
-              <li>Activa <strong>Authentication (Google)</strong> y <strong>Firestore Database</strong>.</li>
-              <li>Copia <code>.env.example</code> a <code>.env.local</code> con las claves web de tu app Firebase.</li>
-              <li>Ejecuta <code>npm run build</code> y <code>firebase deploy</code> (Hosting + <code>firestore.rules</code> ya incluidos).</li>
-            </ol>
           </div>
         ) : !user ? (
           <div className="section-box" style={{ marginBottom: 0 }}>
             <p style={{ marginTop: 0 }}>
-              Inicia sesión con tu cuenta de Google para crear o unirte a un cuaderno Coop sincronizado en tiempo real 24/7.
+              Inicia sesión con tu cuenta de Google para crear o abrir cualquiera de tus cuadernos Cooperativos 24/7.
             </p>
             <button
               type="button"
@@ -165,90 +297,83 @@ export function CoopBackupView({
             </button>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {/* Selector de cuaderno */}
-            <div className="section-box" style={{ marginBottom: 0 }}>
-              <div className="section-label">Cuaderno activo y disponibles</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {cloudNotebooks.length === 0 ? (
+              <div className="dim">Aún no tienes cuadernos cooperativos en la nube. Crea uno abajo o únete con un código.</div>
+            ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <button
-                  type="button"
-                  className={`list-card ${activeNotebook.mode === 'local' ? 'selected' : ''}`}
-                  onClick={onSelectLocal}
-                >
-                  <div className="list-card-top">
-                    <span className="list-card-title">Cuaderno Local (Solo este dispositivo)</span>
-                    <span className="badge">
-                      {localItemsCount} objetos · {localRecipesCount} recetas
-                    </span>
-                  </div>
-                </button>
-
-                {cloudNotebooks.map((nb) => (
-                  <div
-                    key={nb.id}
-                    className={`list-card ${activeNotebook.id === nb.id ? 'selected' : ''}`}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => onSelectCloudNotebook(nb.id)}
-                  >
-                    <div className="list-card-top">
-                      <span className="list-card-title">
-                        <Users size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                        {nb.name}
-                      </span>
-                      <span className="badge badge-lime">Nube 24/7</span>
+                {cloudNotebooks.map((nb) => {
+                  const isActive = activeNotebook.mode === 'cloud' && activeNotebook.id === nb.id;
+                  return (
+                    <div
+                      key={nb.id}
+                      className={`list-card ${isActive ? 'selected' : ''}`}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => onSelectCloudNotebook(nb.id)}
+                    >
+                      <div className="list-card-top">
+                        <span className="list-card-title">
+                          <Users size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                          {nb.name}
+                        </span>
+                        <div className="inline-row">
+                          {isActive && <span className="badge badge-lime">Activo</span>}
+                          <span className="badge">24/7 Coop</span>
+                        </div>
+                      </div>
+                      <div className="inline-row" style={{ justifyContent: 'space-between' }}>
+                        <span className="dim">
+                          Miembros: {Object.values(nb.memberNames ?? {}).join(', ') || nb.memberUids?.length || 1}
+                        </span>
+                        {nb.inviteCode && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void copyInvite(nb.inviteCode!);
+                            }}
+                          >
+                            <Copy size={12} /> Invitar ({nb.inviteCode})
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="inline-row" style={{ justifyContent: 'space-between' }}>
-                      <span className="dim">
-                        Miembros: {Object.values(nb.memberNames ?? {}).join(', ') || nb.memberUids?.length || 1}
-                      </span>
-                      {nb.inviteCode && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void copyInvite(nb.inviteCode!);
-                          }}
-                        >
-                          <Copy size={12} /> Invitar ({nb.inviteCode})
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
-            </div>
+            )}
 
-            {/* Crear o unirse */}
             <div className="summary-grid" style={{ marginBottom: 0 }}>
               <div className="section-box" style={{ marginBottom: 0 }}>
-                <div className="section-label">Crear cuaderno Coop nuevo</div>
+                <div className="section-label">Crear cuaderno Cooperativo</div>
                 <div className="inline-row">
                   <input
                     className="input"
                     style={{ flex: 1 }}
-                    value={newNotebookName}
-                    onChange={(e) => setNewNotebookName(e.target.value)}
-                    placeholder="Ej. Server Coop B42"
+                    value={newCloudName}
+                    onChange={(e) => setNewCloudName(e.target.value)}
+                    placeholder={`Ej. Cooperativo ${cloudNotebooks.length + 1}`}
                   />
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || !newNotebookName.trim()}
+                    disabled={busy}
                     onClick={() =>
                       void runAction(async () => {
-                        await onCreateCloudNotebook(newNotebookName);
-                        setNewNotebookName('');
-                      }, 'Cuaderno Coop creado en la nube.')
+                        const name = newCloudName.trim() || `Cooperativo ${cloudNotebooks.length + 1}`;
+                        await onCreateCloudNotebook(name);
+                        setNewCloudName('');
+                      }, 'Cuaderno Cooperativo creado y activado.')
                     }
                   >
-                    <Plus size={15} /> Crear
+                    <Plus size={15} /> Crear Coop
                   </button>
                 </div>
               </div>
 
               <div className="section-box" style={{ marginBottom: 0 }}>
-                <div className="section-label">Unirse al cuaderno de un amigo</div>
+                <div className="section-label">Unirse a un Cooperativo existente</div>
                 <div className="inline-row">
                   <input
                     className="input"
@@ -265,7 +390,7 @@ export function CoopBackupView({
                       void runAction(async () => {
                         await onJoinCloudNotebook(joinCode);
                         setJoinCode('');
-                      }, 'Te has unido al cuaderno Coop.')
+                      }, 'Te has unido al cuaderno Cooperativo.')
                     }
                   >
                     <UserPlus size={15} /> Unirse
@@ -273,43 +398,21 @@ export function CoopBackupView({
                 </div>
               </div>
             </div>
-
-            {activeNotebook.mode === 'cloud' && (localItemsCount > 0 || localRecipesCount > 0) && (
-              <div className="section-box inline-row" style={{ justifyContent: 'space-between', marginBottom: 0 }}>
-                <div className="muted">
-                  Tienes <strong>{localItemsCount} objetos</strong> y{' '}
-                  <strong>{localRecipesCount} recetas</strong> en tu Cuaderno Local.
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void runAction(
-                      onUploadLocalToActiveCloud,
-                      'Datos locales subidos al cuaderno Coop activo.'
-                    )
-                  }
-                >
-                  <Upload size={14} /> Subir local a este Coop
-                </button>
-              </div>
-            )}
           </div>
         )}
       </div>
 
-      {/* Exportar / Importar Backup JSON */}
+      {/* EXPORTAR / IMPORTAR JSON */}
       <div className="panel">
         <div className="panel-header">
           <h2 className="panel-title">Copia de seguridad (JSON)</h2>
         </div>
         <p className="muted" style={{ marginTop: 0 }}>
-          Exporta todas tus recetas, objetos y utilidades de input/output en un JSON limpio, o impórtalo en otro cuaderno.
+          Exporta o importa recetas dentro del cuaderno que tengas abierto actualmente (<strong>{activeNotebook.name}</strong>).
         </p>
         <div className="inline-row">
           <button type="button" className="btn" onClick={handleExportJson}>
-            <Download size={15} /> Exportar cuaderno actual ({recipes.length} recetas)
+            <Download size={15} /> Exportar ({recipes.length} recetas)
           </button>
           <label className="btn" style={{ cursor: 'pointer' }}>
             <Upload size={15} /> Importar JSON

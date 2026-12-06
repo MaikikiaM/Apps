@@ -29,36 +29,49 @@ import {
 import { getFirebaseServices, isFirebaseConfigured } from './services/firebaseClient';
 import {
   createCloudNotebook,
+  createLocalNotebookState,
   deleteCloudItem,
   deleteCloudRecipe,
   importBackupToCloudNotebook,
   joinCloudNotebookByCode,
-  loadLocalNotebook,
+  loadLocalNotebooks,
   saveCloudItem,
   saveCloudRecipe,
-  saveLocalNotebook,
+  saveLocalNotebooks,
   subscribeCloudNotebookContent,
   subscribeUserCloudNotebooks,
   type LocalNotebookState,
 } from './services/notebookService';
 import type { IngredientRole, Item, NotebookExport, NotebookMeta, Recipe } from './types/models';
 
-const ACTIVE_NOTEBOOK_PREF_KEY = 'pz_craft_active_notebook_pref_v1';
+const ACTIVE_NOTEBOOK_PREF_KEY = 'pz_craft_active_notebook_pref_v2';
+
+interface NotebookPref {
+  mode: 'local' | 'cloud';
+  id: string;
+}
 
 type MainTab = 'branches' | 'recipes' | 'items' | 'coop';
 type ItemFilter = 'all' | 'craftable' | 'missing_recipe' | 'base';
 
-function readNotebookPref(): string | null {
+function readNotebookPref(): NotebookPref | null {
   try {
-    return localStorage.getItem(ACTIVE_NOTEBOOK_PREF_KEY);
+    const raw = localStorage.getItem(ACTIVE_NOTEBOOK_PREF_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<NotebookPref>;
+      if ((parsed.mode === 'local' || parsed.mode === 'cloud') && typeof parsed.id === 'string') {
+        return { mode: parsed.mode, id: parsed.id };
+      }
+    }
   } catch {
-    return null;
+    // Ignore storage errors
   }
+  return null;
 }
 
-function writeNotebookPref(value: string): void {
+function writeNotebookPref(pref: NotebookPref): void {
   try {
-    localStorage.setItem(ACTIVE_NOTEBOOK_PREF_KEY, value);
+    localStorage.setItem(ACTIVE_NOTEBOOK_PREF_KEY, JSON.stringify(pref));
   } catch {
     // Ignore storage errors
   }
@@ -74,27 +87,66 @@ export function App() {
   const [activeTab, setActiveTab] = useState<MainTab>(initialJoinCode ? 'coop' : 'branches');
   const [user, setUser] = useState<User | null>(null);
 
-  // Local notebook state
-  const [localState, setLocalState] = useState<LocalNotebookState>(() => loadLocalNotebook());
+  // Local notebooks library
+  const [localNotebooks, setLocalNotebooks] = useState<LocalNotebookState[]>(() =>
+    loadLocalNotebooks()
+  );
+  const [activeLocalId, setActiveLocalId] = useState<string>(() => {
+    const pref = readNotebookPref();
+    if (pref?.mode === 'local') return pref.id;
+    return loadLocalNotebooks()[0]?.meta.id ?? 'local-1';
+  });
 
   // Cloud state
   const [cloudNotebooks, setCloudNotebooks] = useState<NotebookMeta[]>([]);
   const [activeCloudNotebookId, setActiveCloudNotebookId] = useState<string | null>(() => {
     const pref = readNotebookPref();
-    return pref && pref !== 'local' ? pref : null;
+    return pref?.mode === 'cloud' ? pref.id : null;
   });
   const [cloudItems, setCloudItems] = useState<Item[]>([]);
   const [cloudRecipes, setCloudRecipes] = useState<Recipe[]>([]);
   const [syncError, setSyncError] = useState('');
 
-  function selectLocalNotebook() {
-    writeNotebookPref('local');
+  function selectLocalNotebook(localId: string) {
+    writeNotebookPref({ mode: 'local', id: localId });
+    setActiveLocalId(localId);
     setActiveCloudNotebookId(null);
+    setSelectedItemId(null);
+    setSelectedRecipeId(null);
   }
 
-  function selectCloudNotebook(id: string) {
-    writeNotebookPref(id);
-    setActiveCloudNotebookId(id);
+  function selectCloudNotebook(cloudId: string) {
+    writeNotebookPref({ mode: 'cloud', id: cloudId });
+    setActiveCloudNotebookId(cloudId);
+    setSelectedItemId(null);
+    setSelectedRecipeId(null);
+  }
+
+  function handleCreateLocalNotebook(name: string) {
+    const created = createLocalNotebookState(name);
+    setLocalNotebooks((prev) => [...prev, created]);
+    selectLocalNotebook(created.meta.id);
+  }
+
+  function handleRenameLocalNotebook(localId: string, newName: string) {
+    setLocalNotebooks((prev) =>
+      prev.map((nb) =>
+        nb.meta.id === localId
+          ? { ...nb, meta: { ...nb.meta, name: newName, updatedAt: Date.now() } }
+          : nb
+      )
+    );
+  }
+
+  function handleDeleteLocalNotebook(localId: string) {
+    setLocalNotebooks((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((nb) => nb.meta.id !== localId);
+      if (activeLocalId === localId && next[0]) {
+        selectLocalNotebook(next[0].meta.id);
+      }
+      return next;
+    });
   }
 
   // Selection & search
@@ -116,10 +168,10 @@ export function App() {
     initialOutputItemId?: string;
   }>({ open: false });
 
-  // Persist local state automatically
+  // Persist local notebooks library automatically
   useEffect(() => {
-    saveLocalNotebook(localState);
-  }, [localState]);
+    saveLocalNotebooks(localNotebooks);
+  }, [localNotebooks]);
 
   // Listen to Firebase Auth
   useEffect(() => {
@@ -144,11 +196,11 @@ export function App() {
         setSyncError('');
         const pref = readNotebookPref();
         setActiveCloudNotebookId((prev) => {
-          if (pref === 'local') return null;
+          if (pref?.mode === 'local') return null;
           if (prev && list.some((n) => n.id === prev)) return prev;
-          if (pref && list.some((n) => n.id === pref)) return pref;
+          if (pref?.mode === 'cloud' && list.some((n) => n.id === pref.id)) return pref.id;
           const fallback = list[0]?.id ?? null;
-          if (fallback) writeNotebookPref(fallback);
+          if (fallback) writeNotebookPref({ mode: 'cloud', id: fallback });
           return fallback;
         });
       },
@@ -171,16 +223,21 @@ export function App() {
     );
   }, [user, activeCloudNotebookId]);
 
+  const activeLocalNotebook = useMemo(
+    () => localNotebooks.find((n) => n.meta.id === activeLocalId) ?? localNotebooks[0],
+    [localNotebooks, activeLocalId]
+  );
+
   const activeCloudNotebook = useMemo(
     () => cloudNotebooks.find((n) => n.id === activeCloudNotebookId) ?? null,
     [cloudNotebooks, activeCloudNotebookId]
   );
 
-  const activeNotebook: NotebookMeta = activeCloudNotebook ?? localState.meta;
+  const activeNotebook: NotebookMeta = activeCloudNotebook ?? activeLocalNotebook.meta;
   const isCloudMode = activeNotebook.mode === 'cloud' && Boolean(user);
 
-  const items = isCloudMode ? cloudItems : localState.items;
-  const recipes = isCloudMode ? cloudRecipes : localState.recipes;
+  const items = isCloudMode ? cloudItems : activeLocalNotebook.items;
+  const recipes = isCloudMode ? cloudRecipes : activeLocalNotebook.recipes;
 
   const itemsRef = useRef<Item[]>(items);
   itemsRef.current = items;
@@ -250,6 +307,13 @@ export function App() {
     });
   }, [items, recipes, itemQuery, itemFilter]);
 
+  function updateActiveLocal(updater: (current: LocalNotebookState) => LocalNotebookState) {
+    const targetId = activeLocalNotebook.meta.id;
+    setLocalNotebooks((prev) =>
+      prev.map((nb) => (nb.meta.id === targetId ? updater(nb) : nb))
+    );
+  }
+
   // CRUD actions unified for Local and Cloud
   async function handleSaveItem(item: Item): Promise<void> {
     const withAuthor: Item = {
@@ -268,7 +332,7 @@ export function App() {
       setCloudItems(itemsRef.current);
       await saveCloudItem(activeNotebook.id, withAuthor);
     } else {
-      setLocalState((prev) => ({
+      updateActiveLocal((prev) => ({
         ...prev,
         meta: { ...prev.meta, updatedAt: Date.now() },
         items: itemsRef.current,
@@ -300,10 +364,12 @@ export function App() {
   }
 
   async function handleDeleteItem(itemId: string): Promise<void> {
+    itemsRef.current = itemsRef.current.filter((i) => i.id !== itemId);
     if (isCloudMode) {
+      setCloudItems(itemsRef.current);
       await deleteCloudItem(activeNotebook.id, itemId);
     } else {
-      setLocalState((prev) => ({
+      updateActiveLocal((prev) => ({
         ...prev,
         meta: { ...prev.meta, updatedAt: Date.now() },
         items: prev.items.filter((i) => i.id !== itemId),
@@ -329,7 +395,7 @@ export function App() {
       setCloudRecipes(recipesRef.current);
       await saveCloudRecipe(activeNotebook.id, withAuthor);
     } else {
-      setLocalState((prev) => ({
+      updateActiveLocal((prev) => ({
         ...prev,
         meta: { ...prev.meta, updatedAt: Date.now() },
         recipes: recipesRef.current,
@@ -458,10 +524,12 @@ export function App() {
   }
 
   async function handleDeleteRecipe(recipeId: string): Promise<void> {
+    recipesRef.current = recipesRef.current.filter((r) => r.id !== recipeId);
     if (isCloudMode) {
+      setCloudRecipes(recipesRef.current);
       await deleteCloudRecipe(activeNotebook.id, recipeId);
     } else {
-      setLocalState((prev) => ({
+      updateActiveLocal((prev) => ({
         ...prev,
         meta: { ...prev.meta, updatedAt: Date.now() },
         recipes: prev.recipes.filter((r) => r.id !== recipeId),
@@ -471,22 +539,27 @@ export function App() {
   }
 
   async function handleDisconnectBranch(recipeId: string, ingredientId: string): Promise<void> {
-    const target = recipes.find((r) => r.id === recipeId);
+    const target = recipesRef.current.find((r) => r.id === recipeId);
     if (!target) return;
     const updated = disconnectIngredientFromRecipe(target, { ingredientId });
     await handleSaveRecipe(updated);
   }
 
   async function handleDeleteItemCascade(itemId: string): Promise<void> {
-    const plan = computeCascadeItemDeletion(items, recipes, itemId);
+    const plan = computeCascadeItemDeletion(itemsRef.current, recipesRef.current, itemId);
+    itemsRef.current = plan.remainingItems;
+    recipesRef.current = plan.remainingRecipes;
+
     if (isCloudMode) {
+      setCloudItems(plan.remainingItems);
+      setCloudRecipes(plan.remainingRecipes);
       await Promise.all([
         ...plan.deletedRecipeIds.map((rid) => deleteCloudRecipe(activeNotebook.id, rid)),
         ...plan.updatedRecipes.map((rec) => saveCloudRecipe(activeNotebook.id, rec)),
         deleteCloudItem(activeNotebook.id, itemId),
       ]);
     } else {
-      setLocalState((prev) => {
+      updateActiveLocal((prev) => {
         const localPlan = computeCascadeItemDeletion(prev.items, prev.recipes, itemId);
         return {
           ...prev,
@@ -506,7 +579,7 @@ export function App() {
     if (isCloudMode) {
       await importBackupToCloudNotebook(activeNotebook.id, backup);
     } else {
-      setLocalState((prev) => {
+      updateActiveLocal((prev) => {
         const mergedItems = new Map(prev.items.map((i) => [i.id, i]));
         for (const it of backup.items) mergedItems.set(it.id, it);
         const mergedRecipes = new Map(prev.recipes.map((r) => [r.id, r]));
@@ -561,14 +634,50 @@ export function App() {
             <div className="brand-title">PZ Craft — Cuaderno desde 0</div>
             <div className="brand-sub">
               {isCloudMode ? (
-                <span className="badge badge-lime">
-                  <Cloud size={11} /> {activeNotebook.name} (24/7 Coop)
-                </span>
+                <Cloud size={13} style={{ color: 'var(--lime)' }} />
               ) : (
-                <span className="badge">
-                  <HardDrive size={11} /> {activeNotebook.name}
-                </span>
+                <HardDrive size={13} style={{ color: 'var(--amber)' }} />
               )}
+              <select
+                className="select"
+                aria-label="Cambiar de cuaderno"
+                style={{
+                  width: 'auto',
+                  padding: '2px 8px',
+                  fontSize: '0.78rem',
+                  borderColor: isCloudMode ? 'rgba(132, 204, 22, 0.5)' : 'var(--border-strong)',
+                }}
+                value={`${activeNotebook.mode}:${activeNotebook.id}`}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__manage__') {
+                    setActiveTab('coop');
+                    return;
+                  }
+                  const [mode, ...rest] = val.split(':');
+                  const id = rest.join(':');
+                  if (mode === 'cloud') selectCloudNotebook(id);
+                  else selectLocalNotebook(id);
+                }}
+              >
+                <optgroup label="Cuadernos Locales">
+                  {localNotebooks.map((nb) => (
+                    <option key={nb.meta.id} value={`local:${nb.meta.id}`}>
+                      [Local] {nb.meta.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {cloudNotebooks.length > 0 && (
+                  <optgroup label="Cooperativos 24/7 (Nube)">
+                    {cloudNotebooks.map((nb) => (
+                      <option key={nb.id} value={`cloud:${nb.id}`}>
+                        [Coop 24/7] {nb.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value="__manage__">+ Crear / gestionar cuadernos...</option>
+              </select>
               <span>
                 {items.length} objetos · {recipes.length} recetas
               </span>
@@ -603,7 +712,7 @@ export function App() {
             className={`tab-btn ${activeTab === 'coop' ? 'active' : ''}`}
             onClick={() => setActiveTab('coop')}
           >
-            <Users size={15} /> Coop 24/7 y Backup
+            <Users size={15} /> Cuadernos y Backup
           </button>
         </nav>
 
@@ -903,21 +1012,23 @@ export function App() {
           </>
         )}
 
-        {/* TAB COOP Y BACKUP */}
+        {/* TAB CUADERNOS Y BACKUP */}
         {activeTab === 'coop' && (
           <CoopBackupView
             firebaseReady={firebaseReady}
             user={user}
             activeNotebook={activeNotebook}
+            localNotebooks={localNotebooks}
             cloudNotebooks={cloudNotebooks}
             items={items}
             recipes={recipes}
-            localItemsCount={localState.items.length}
-            localRecipesCount={localState.recipes.length}
             initialJoinCode={initialJoinCode}
             onSignInGoogle={handleSignInGoogle}
             onSignOut={handleSignOut}
-            onSelectLocal={selectLocalNotebook}
+            onSelectLocalNotebook={selectLocalNotebook}
+            onCreateLocalNotebook={handleCreateLocalNotebook}
+            onRenameLocalNotebook={handleRenameLocalNotebook}
+            onDeleteLocalNotebook={handleDeleteLocalNotebook}
             onSelectCloudNotebook={selectCloudNotebook}
             onCreateCloudNotebook={async (name) => {
               if (!user) throw new Error('Inicia sesión primero.');
@@ -928,16 +1039,6 @@ export function App() {
               if (!user) throw new Error('Inicia sesión primero.');
               const id = await joinCloudNotebookByCode(user, code);
               selectCloudNotebook(id);
-            }}
-            onUploadLocalToActiveCloud={async () => {
-              if (!isCloudMode) return;
-              await importBackupToCloudNotebook(activeNotebook.id, {
-                version: 1,
-                exportedAt: Date.now(),
-                notebookName: localState.meta.name,
-                items: localState.items,
-                recipes: localState.recipes,
-              });
             }}
             onImportBackup={handleImportBackup}
           />

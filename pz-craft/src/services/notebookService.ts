@@ -16,7 +16,8 @@ import { createId } from '../engine/craftGraph';
 import type { Item, NotebookExport, NotebookMeta, Recipe } from '../types/models';
 import { getFirebaseServices } from './firebaseClient';
 
-const LOCAL_STORAGE_KEY = 'pz_craft_local_notebook_v1';
+const LEGACY_LOCAL_KEY = 'pz_craft_local_notebook_v1';
+const LOCAL_LIBRARY_KEY = 'pz_craft_local_library_v2';
 
 /** Elimina propiedades undefined de forma recursiva para evitar rechazos de Firestore. */
 function stripUndefined<T>(value: T): T {
@@ -41,34 +42,12 @@ export interface LocalNotebookState {
   recipes: Recipe[];
 }
 
-export function loadLocalNotebook(): LocalNotebookState {
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LocalNotebookState;
-      if (parsed && Array.isArray(parsed.items) && Array.isArray(parsed.recipes)) {
-        return {
-          meta: parsed.meta ?? {
-            id: 'local-default',
-            name: 'Cuaderno Local (Sin spoilers)',
-            mode: 'local',
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          },
-          items: parsed.items,
-          recipes: parsed.recipes,
-        };
-      }
-    }
-  } catch {
-    // Fallback to clean empty state
-  }
-
+export function createLocalNotebookState(name: string, id?: string): LocalNotebookState {
   const now = Date.now();
   return {
     meta: {
-      id: 'local-default',
-      name: 'Cuaderno Local (Sin spoilers)',
+      id: id ?? createId('local'),
+      name: name.trim() || 'Cuaderno Local',
       mode: 'local',
       createdAt: now,
       updatedAt: now,
@@ -78,8 +57,54 @@ export function loadLocalNotebook(): LocalNotebookState {
   };
 }
 
-export function saveLocalNotebook(state: LocalNotebookState): void {
-  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+export function loadLocalNotebooks(): LocalNotebookState[] {
+  try {
+    const rawV2 = localStorage.getItem(LOCAL_LIBRARY_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as LocalNotebookState[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((nb, idx) => ({
+          meta: {
+            id: nb.meta?.id || createId('local'),
+            name: nb.meta?.name || `Local ${idx + 1}`,
+            mode: 'local',
+            createdAt: nb.meta?.createdAt ?? Date.now(),
+            updatedAt: nb.meta?.updatedAt ?? Date.now(),
+          },
+          items: Array.isArray(nb.items) ? nb.items : [],
+          recipes: Array.isArray(nb.recipes) ? nb.recipes : [],
+        }));
+      }
+    }
+
+    const rawV1 = localStorage.getItem(LEGACY_LOCAL_KEY);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1) as LocalNotebookState;
+      if (parsedV1 && Array.isArray(parsedV1.items) && Array.isArray(parsedV1.recipes)) {
+        return [
+          {
+            meta: {
+              id: parsedV1.meta?.id || 'local-1',
+              name: parsedV1.meta?.name || 'Local 1',
+              mode: 'local',
+              createdAt: parsedV1.meta?.createdAt ?? Date.now(),
+              updatedAt: parsedV1.meta?.updatedAt ?? Date.now(),
+            },
+            items: parsedV1.items,
+            recipes: parsedV1.recipes,
+          },
+        ];
+      }
+    }
+  } catch {
+    // Fallback to clean default notebook
+  }
+
+  return [createLocalNotebookState('Local 1', 'local-1')];
+}
+
+export function saveLocalNotebooks(notebooks: LocalNotebookState[]): void {
+  localStorage.setItem(LOCAL_LIBRARY_KEY, JSON.stringify(notebooks));
 }
 
 function generateInviteCode(): string {
