@@ -11,6 +11,8 @@ import {
   Maximize2,
   Network,
   Package,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Search,
   Target,
@@ -143,10 +145,11 @@ export function BranchCanvasView({
   onDeleteRecipe,
   onDeleteItemCascade,
 }: BranchCanvasViewProps) {
-  const [viewMode, setViewMode] = useState<'branch' | 'network'>('branch');
+  const [viewMode, setViewMode] = useState<'branch' | 'network'>('network');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<VisualGraphEdge | null>(null);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [zoom, setZoom] = useState(1);
   const [recipeOverrides, setRecipeOverrides] = useState<Record<string, string | 'BASE'>>({});
@@ -184,11 +187,12 @@ export function BranchCanvasView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const dragState = useRef<{
     active: boolean;
+    moved: boolean;
     startX: number;
     startY: number;
     scrollLeft: number;
     scrollTop: number;
-  }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  }>({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
 
   const itemMap = useMemo(() => getItemMap(items), [items]);
 
@@ -259,8 +263,8 @@ export function BranchCanvasView({
 
   const activeNodeId = useMemo(() => {
     if (selectedNodeId && items.some((i) => i.id === selectedNodeId)) return selectedNodeId;
-    return effectiveFocusId;
-  }, [selectedNodeId, items, effectiveFocusId]);
+    return null;
+  }, [selectedNodeId, items]);
 
   const activeItem = activeNodeId ? itemMap.get(activeNodeId) : undefined;
   const activeNodeInGraph: VisualGraphNode | undefined = activeNodeId
@@ -318,6 +322,7 @@ export function BranchCanvasView({
     setViewMode('branch');
     setFocusItemId(requestedFocus.itemId);
     setSelectedNodeId(requestedFocus.itemId);
+    setInspectorCollapsed(false);
   }, [requestedFocus]);
 
   useEffect(() => {
@@ -361,6 +366,7 @@ export function BranchCanvasView({
     setSelectedEdge(null);
     setSelectedNodeId(nodeId);
     if (focusInput) {
+      setInspectorCollapsed(false);
       window.setTimeout(() => ingInputRef.current?.focus(), 30);
     }
   }
@@ -671,6 +677,26 @@ export function BranchCanvasView({
             <button type="button" className="btn btn-sm" onClick={() => setZoom(1)}>
               100%
             </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${inspectorCollapsed ? 'btn-primary' : ''}`}
+              title={
+                inspectorCollapsed
+                  ? 'Desplegar menú lateral derecho'
+                  : 'Plegar todo el menú lateral derecho'
+              }
+              onClick={() => setInspectorCollapsed((v) => !v)}
+            >
+              {inspectorCollapsed ? (
+                <>
+                  <PanelRightOpen size={14} /> Mostrar menú
+                </>
+              ) : (
+                <>
+                  <PanelRightClose size={14} /> Plegar menú
+                </>
+              )}
+            </button>
           </div>
         </div>
       </div>
@@ -723,17 +749,23 @@ export function BranchCanvasView({
           </button>
         </div>
       ) : (
-        <div className="branch-workspace-grid">
+        <div
+          className={`branch-workspace-grid ${
+            inspectorCollapsed ? 'inspector-collapsed' : ''
+          }`}
+        >
           {/* LIENZO VISUAL */}
           <div
             ref={scrollContainerRef}
             className="branch-canvas-viewport"
             onMouseDown={(e) => {
               if ((e.target as HTMLElement).closest('.canvas-node')) return;
+              if ((e.target as HTMLElement).closest('g')) return;
               const el = scrollContainerRef.current;
               if (!el) return;
               dragState.current = {
                 active: true,
+                moved: false,
                 startX: e.clientX,
                 startY: e.clientY,
                 scrollLeft: el.scrollLeft,
@@ -744,6 +776,9 @@ export function BranchCanvasView({
               if (!dragState.current.active || !scrollContainerRef.current) return;
               const dx = e.clientX - dragState.current.startX;
               const dy = e.clientY - dragState.current.startY;
+              if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+                dragState.current.moved = true;
+              }
               scrollContainerRef.current.scrollLeft = dragState.current.scrollLeft - dx;
               scrollContainerRef.current.scrollTop = dragState.current.scrollTop - dy;
             }}
@@ -752,6 +787,16 @@ export function BranchCanvasView({
             }}
             onMouseLeave={() => {
               dragState.current.active = false;
+            }}
+            onClick={(e) => {
+              if (dragState.current.moved) {
+                dragState.current.moved = false;
+                return;
+              }
+              if ((e.target as HTMLElement).closest('.canvas-node')) return;
+              if ((e.target as HTMLElement).closest('g')) return;
+              setSelectedNodeId(null);
+              setSelectedEdge(null);
             }}
           >
             <div
@@ -1040,41 +1085,76 @@ export function BranchCanvasView({
             </div>
           </div>
 
-          {/* INSPECTOR LATERAL DE RAMAS (sin tapar jamás el grafo) */}
-          <aside className="branch-inspector">
-            {!activeItem ? (
-              <div className="muted">Pulsa cualquier nodo del mapa o su botón + para ramificarlo.</div>
-            ) : (
-              <>
-                <div className="panel-header" style={{ marginBottom: 0 }}>
-                  <div>
-                    <div className="section-label" style={{ marginBottom: 2 }}>
-                      Nodo seleccionado
+          {/* INSPECTOR LATERAL DE RAMAS (sin tapar jamás el grafo, plegable en todo momento) */}
+          {!inspectorCollapsed && (
+            <aside className="branch-inspector">
+              {!activeItem ? (
+                <>
+                  <div className="panel-header" style={{ marginBottom: 0 }}>
+                    <div className="section-label" style={{ marginBottom: 0 }}>
+                      Inspector
                     </div>
-                    <h3 style={{ margin: 0, fontSize: '1.08rem' }}>{activeItem.name}</h3>
-                  </div>
-                  <div className="inline-row" style={{ gap: 4 }}>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      title={activeRecipe ? 'Edición avanzada de receta' : 'Editar objeto'}
-                      onClick={() => {
-                        if (activeRecipe) onEditRecipe(activeRecipe);
-                        else onEditItem(activeItem);
-                      }}
+                      title="Plegar todo el menú lateral derecho"
+                      onClick={() => setInspectorCollapsed(true)}
                     >
-                      <Edit3 size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      title="Ver ficha de usos"
-                      onClick={() => onInspectItem(activeItem.id)}
-                    >
-                      <Search size={13} />
+                      <PanelRightClose size={13} /> Plegar
                     </button>
                   </div>
-                </div>
+                  <div className="muted">
+                    Nada seleccionado. Pulsa cualquier nodo del mapa o su botón + para ver o editar
+                    sus ramas, o pliega este menú para ver la red a ancho completo.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="panel-header" style={{ marginBottom: 0 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="section-label" style={{ marginBottom: 2 }}>
+                        Nodo seleccionado
+                      </div>
+                      <h3 style={{ margin: 0, fontSize: '1.08rem' }}>{activeItem.name}</h3>
+                    </div>
+                    <div className="inline-row" style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title={activeRecipe ? 'Edición avanzada de receta' : 'Editar objeto'}
+                        onClick={() => {
+                          if (activeRecipe) onEditRecipe(activeRecipe);
+                          else onEditItem(activeItem);
+                        }}
+                      >
+                        <Edit3 size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Ver ficha de usos"
+                        onClick={() => onInspectItem(activeItem.id)}
+                      >
+                        <Search size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Deseleccionar nodo"
+                        onClick={() => setSelectedNodeId(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Plegar todo el menú lateral derecho"
+                        onClick={() => setInspectorCollapsed(true)}
+                      >
+                        <PanelRightClose size={13} />
+                      </button>
+                    </div>
+                  </div>
 
                 {/* Switch rápido si hay más de 1 receta */}
                 {activeNodeRecipes.length > 1 && (
@@ -1651,9 +1731,10 @@ export function BranchCanvasView({
                     <Trash2 size={13} /> Eliminar nodo
                   </button>
                 </div>
-              </>
-            )}
-          </aside>
+                </>
+              )}
+            </aside>
+          )}
         </div>
       )}
     </div>

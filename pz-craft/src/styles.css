@@ -686,6 +686,10 @@ button {
   align-items: start;
 }
 
+.branch-workspace-grid.inspector-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 1024px) {
   .branch-workspace-grid {
     grid-template-columns: 1fr;

@@ -1699,3 +1699,18 @@ SESIÓN: 06/12/2026 - CATÁLOGO OFICIAL B42 INGLÉS EN HABILIDADES DE PROJECT ZO
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 17/17 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - MAPA DE RAMAS EN RED COMPLETA SIN SELECCIÓN INICIAL Y PANEL PLEGABLE (v1.6.5)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:18]: "Cuando entras al mapa de ramas tienes directamente algo seleccionado. Deberia simplemente verse la red completa y nada seleccionado. Deberias tener la opcion de plegar todo el menu de la derecha incluso seleccionando algo tb. Esto ya es unicamente estetico. No cometas errores /goal "
+- Cambios Implementados:
+  * `pz-craft/src/components/BranchCanvasView.tsx` y `pz-craft/src/styles.css` (`1.6.5`):
+    - Cambiado el modo inicial a `Red completa` (`viewMode = 'network'`).
+    - Eliminado el fallback automático de `activeNodeId` a `effectiveFocusId`: al entrar al Mapa de Ramas no hay ningún nodo ni cable preseleccionado (`activeNodeId = null`), y pulsar el fondo vacío del lienzo (sin arrastrar) o el botón `X` deselecciona el nodo activo.
+    - Añadido estado plegable `inspectorCollapsed` con botón `Plegar menú` / `Mostrar menú` en la barra superior y botón `Plegar` dentro del propio panel lateral derecho (disponible tanto sin selección como con un nodo seleccionado), más regla `.branch-workspace-grid.inspector-collapsed` para expandir el lienzo al 100% del ancho. Seleccionar un nodo haciendo clic respeta si el menú está plegado; solo pulsar `+` (ramificar) o abrir desde modal despliega el menú automáticamente.
+  * `pz-craft/package.json`: Versión actualizada a `1.6.5`.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 17/17 tests Vitest superados.
+  * `npm.cmd run build` (`tsc -b && vite build`) y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
