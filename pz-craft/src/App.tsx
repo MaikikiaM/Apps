@@ -43,8 +43,26 @@ import {
 } from './services/notebookService';
 import type { IngredientRole, Item, NotebookExport, NotebookMeta, Recipe } from './types/models';
 
+const ACTIVE_NOTEBOOK_PREF_KEY = 'pz_craft_active_notebook_pref_v1';
+
 type MainTab = 'branches' | 'recipes' | 'items' | 'coop';
 type ItemFilter = 'all' | 'craftable' | 'missing_recipe' | 'base';
+
+function readNotebookPref(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_NOTEBOOK_PREF_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeNotebookPref(value: string): void {
+  try {
+    localStorage.setItem(ACTIVE_NOTEBOOK_PREF_KEY, value);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function App() {
   const firebaseReady = isFirebaseConfigured();
@@ -61,10 +79,23 @@ export function App() {
 
   // Cloud state
   const [cloudNotebooks, setCloudNotebooks] = useState<NotebookMeta[]>([]);
-  const [activeCloudNotebookId, setActiveCloudNotebookId] = useState<string | null>(null);
+  const [activeCloudNotebookId, setActiveCloudNotebookId] = useState<string | null>(() => {
+    const pref = readNotebookPref();
+    return pref && pref !== 'local' ? pref : null;
+  });
   const [cloudItems, setCloudItems] = useState<Item[]>([]);
   const [cloudRecipes, setCloudRecipes] = useState<Recipe[]>([]);
   const [syncError, setSyncError] = useState('');
+
+  function selectLocalNotebook() {
+    writeNotebookPref('local');
+    setActiveCloudNotebookId(null);
+  }
+
+  function selectCloudNotebook(id: string) {
+    writeNotebookPref(id);
+    setActiveCloudNotebookId(id);
+  }
 
   // Selection & search
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
@@ -111,9 +142,14 @@ export function App() {
       (list) => {
         setCloudNotebooks(list);
         setSyncError('');
+        const pref = readNotebookPref();
         setActiveCloudNotebookId((prev) => {
+          if (pref === 'local') return null;
           if (prev && list.some((n) => n.id === prev)) return prev;
-          return prev === null ? null : list[0]?.id ?? null;
+          if (pref && list.some((n) => n.id === pref)) return pref;
+          const fallback = list[0]?.id ?? null;
+          if (fallback) writeNotebookPref(fallback);
+          return fallback;
         });
       },
       (err) => setSyncError(err.message)
@@ -217,6 +253,12 @@ export function App() {
     };
 
     if (isCloudMode) {
+      setCloudItems((prev) => {
+        const exists = prev.some((i) => i.id === withAuthor.id);
+        return exists
+          ? prev.map((i) => (i.id === withAuthor.id ? withAuthor : i))
+          : [...prev, withAuthor].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      });
       await saveCloudItem(activeNotebook.id, withAuthor);
     } else {
       setLocalState((prev) => {
@@ -276,6 +318,12 @@ export function App() {
     };
 
     if (isCloudMode) {
+      setCloudRecipes((prev) => {
+        const exists = prev.some((r) => r.id === withAuthor.id);
+        return exists
+          ? prev.map((r) => (r.id === withAuthor.id ? withAuthor : r))
+          : [withAuthor, ...prev];
+      });
       await saveCloudRecipe(activeNotebook.id, withAuthor);
     } else {
       setLocalState((prev) => {
@@ -872,17 +920,17 @@ export function App() {
             initialJoinCode={initialJoinCode}
             onSignInGoogle={handleSignInGoogle}
             onSignOut={handleSignOut}
-            onSelectLocal={() => setActiveCloudNotebookId(null)}
-            onSelectCloudNotebook={(id) => setActiveCloudNotebookId(id)}
+            onSelectLocal={selectLocalNotebook}
+            onSelectCloudNotebook={selectCloudNotebook}
             onCreateCloudNotebook={async (name) => {
               if (!user) throw new Error('Inicia sesión primero.');
               const id = await createCloudNotebook(user, name);
-              setActiveCloudNotebookId(id);
+              selectCloudNotebook(id);
             }}
             onJoinCloudNotebook={async (code) => {
               if (!user) throw new Error('Inicia sesión primero.');
               const id = await joinCloudNotebookByCode(user, code);
-              setActiveCloudNotebookId(id);
+              selectCloudNotebook(id);
             }}
             onUploadLocalToActiveCloud={async () => {
               if (!isCloudMode) return;

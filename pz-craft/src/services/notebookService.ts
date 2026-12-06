@@ -18,6 +18,23 @@ import { getFirebaseServices } from './firebaseClient';
 
 const LOCAL_STORAGE_KEY = 'pz_craft_local_notebook_v1';
 
+/** Elimina propiedades undefined de forma recursiva para evitar rechazos de Firestore. */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export interface LocalNotebookState {
   meta: NotebookMeta;
   items: Item[];
@@ -211,7 +228,7 @@ export async function joinCloudNotebookByCode(user: User, rawCode: string): Prom
 export async function saveCloudItem(notebookId: string, item: Item): Promise<void> {
   const services = getFirebaseServices();
   if (!services) throw new Error('Firebase no está configurado.');
-  await setDoc(doc(services.db, 'notebooks', notebookId, 'items', item.id), item);
+  await setDoc(doc(services.db, 'notebooks', notebookId, 'items', item.id), stripUndefined(item));
 }
 
 export async function deleteCloudItem(notebookId: string, itemId: string): Promise<void> {
@@ -223,7 +240,10 @@ export async function deleteCloudItem(notebookId: string, itemId: string): Promi
 export async function saveCloudRecipe(notebookId: string, recipe: Recipe): Promise<void> {
   const services = getFirebaseServices();
   if (!services) throw new Error('Firebase no está configurado.');
-  await setDoc(doc(services.db, 'notebooks', notebookId, 'recipes', recipe.id), recipe);
+  await setDoc(
+    doc(services.db, 'notebooks', notebookId, 'recipes', recipe.id),
+    stripUndefined(recipe)
+  );
 }
 
 export async function deleteCloudRecipe(notebookId: string, recipeId: string): Promise<void> {
@@ -242,11 +262,11 @@ export async function importBackupToCloudNotebook(
   const ops: Array<{ ref: ReturnType<typeof doc>; data: Item | Recipe }> = [
     ...backup.items.map((it) => ({
       ref: doc(services.db, 'notebooks', notebookId, 'items', it.id),
-      data: it,
+      data: stripUndefined(it),
     })),
     ...backup.recipes.map((r) => ({
       ref: doc(services.db, 'notebooks', notebookId, 'recipes', r.id),
-      data: r,
+      data: stripUndefined(r),
     })),
   ];
 

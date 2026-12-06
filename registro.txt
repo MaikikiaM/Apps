@@ -1526,3 +1526,15 @@ SESIÓN: 06/12/2026 - BORRADO Y DESCONEXIÓN DE RAMAS EN MAPA (PZ-CRAFT v1.2.0)
   * `npm.cmd test`: 2/2 archivos, 8/8 tests Vitest superados.
   * `npm.cmd run build`: `tsc -b && vite build` limpio.
   * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).
+
+================================================================================
+SESIÓN: 06/12/2026 - PERSISTENCIA DE CUADERNO COOP AL RECARGAR Y LIMPIEZA FIRESTORE (v1.2.1)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 01:01]: "pq cada vez que cambias algo lo borras todo?"
+- Diagnóstico y Solución:
+  * Detectado que al recargar la app tras un despliegue, `activeCloudNotebookId` arrancaba en `null` y `subscribeUserCloudNotebooks` conservaba `null` en lugar de reabrir el cuaderno Coop activo en la nube (dejando la UI en el cuaderno local vacío). Añadida persistencia de preferencia en `localStorage` (`pz_craft_active_notebook_pref_v1`) y apertura automática del primer cuaderno Coop del usuario tras login.
+  * Añadido `stripUndefined()` en `src/services/notebookService.ts` para evitar rechazos de Firestore por propiedades `undefined` opcionales (p. ej. `stockCount`) y actualización optimista en `src/App.tsx`.
+- Verificación:
+  * `npm.cmd test`: 8/8 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
