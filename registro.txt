@@ -1564,3 +1564,18 @@ SESIÓN: 06/12/2026 - MULTI-CUADERNO LOCAL Y COOPERATIVO CON SELECTOR EN CABECER
 - Verificación:
   * `npm.cmd test`: 3/3 archivos, 10/10 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - CREADOR UNIFICADO MULTI-INGREDIENTE, INSPECTOR LATERAL Y AUDITORÍA /GOAL (v1.5.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 01:06]: "No, deberia ser que al poner tu un nuevo item te deje poner multiples ingredientes y esos ingredientes puedan ser ramas a su vez tiooo. PIENSA UN POCO TODO ANTES DE EJECUTAR PARA QUE EL SISTEMA NO PRESENTE MAS FALLOS /goal"
+- Auditoría y Mejoras Implementadas:
+  * Eliminado el popover flotante que tapaba las columnas de ingredientes al añadir ramas: `src/components/BranchCanvasView.tsx` y `src/styles.css` ahora usan un layout limpio de 2 columnas (Mapa visual despejado a la izquierda + Inspector lateral fijo a la derecha con edición de categoría/output, listado de ramas salientes con steppers de cantidad/rol, salto `→ Ramificar` hacia cualquier ingrediente, entrada rápida por Enter y modo `Pegar varios` en bloque, además de botón `Ajustar` vista).
+  * Creado `src/components/UnifiedItemCreatorModal.tsx` (`+ Nuevo Ítem / Receta`): permite crear un nuevo ítem con su categoría, propósitos de output/input y 0..N ingredientes directamente en el mismo flujo, abriendo automáticamente el mapa enfocado en ese ítem con todas sus ramas ya conectadas y listas para sub-ramificarse.
+  * Endurecimiento de motor y concurrencia (`src/engine/craftGraph.ts`, `src/engine/visualGraph.ts`, `src/App.tsx`, `vite.config.ts`): cola secuencial `enqueueWrite()` para evitar carreras ante pulsaciones rápidas de Enter, `upsertIngredientInRecipe()` para fusionar ingredientes idénticos sin cables duplicados, desmarcado automático de `isBaseResource: false` al añadir ingredientes, filtro de categoría en modo `Red completa`, y `clientsClaim + skipWaiting` en Workbox PWA.
+- Verificación:
+  * `npm.cmd test`: 3/3 archivos, 11/11 tests Vitest superados (`craftGraph.test.ts` 7 + `visualGraph.test.ts` 2 + `notebookService.test.ts` 2).
+  * `npm.cmd run build`: `tsc -b && vite build` limpio.
+  * Prueba E2E en navegador real (`http://localhost:4173`): verificado flujo completo de `Primitive Forge` (3 ingredientes) -> sub-ramas de `Bucket of Clay` (`Clay`, `Bucket`) y `Stone Anvil` (`Stone`, `Chisel`) -> `Red completa` (8 nodos) -> árbol recursivo `Recetas` -> cambio entre `Local 1` y `Local 2` -> desconexión de rama, con 0 errores de consola/red y 0 solapamientos visuales.
+  * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).

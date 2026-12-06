@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  ArrowRight,
   Edit3,
   GitBranch,
   Link2,
+  ListPlus,
   Maximize2,
   Network,
   Plus,
@@ -15,7 +17,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { getRecipeCategoryColor, RECIPE_CATEGORIES } from '../constants/presets';
-import { normalizeName } from '../engine/craftGraph';
+import { getItemMap, getRecipesProducingItem, normalizeName } from '../engine/craftGraph';
 import {
   buildVisualGraph,
   GRAPH_NODE_HEIGHT,
@@ -28,6 +30,8 @@ import type { IngredientRole, Item, Recipe } from '../types/models';
 interface BranchCanvasViewProps {
   items: Item[];
   recipes: Recipe[];
+  requestedFocus?: { itemId: string; seq: number } | null;
+  onOpenUnifiedCreator: () => void;
   onCreateRootNode: (params: {
     name: string;
     category: string;
@@ -42,6 +46,22 @@ interface BranchCanvasViewProps {
     role: IngredientRole;
     purposeNote: string;
   }) => Promise<string>;
+  onAddMultipleIngredients: (params: {
+    parentItemId: string;
+    parentCategory: string;
+    entries: Array<{ name: string; quantity: number; role: IngredientRole }>;
+  }) => Promise<void>;
+  onUpdateRecipeIngredient: (params: {
+    recipeId: string;
+    ingredientId: string;
+    quantity?: number;
+    role?: IngredientRole;
+  }) => Promise<void>;
+  onUpdateNodeRecipeMeta: (params: {
+    itemId: string;
+    category: string;
+    outputPurpose: string;
+  }) => Promise<void>;
   onConnectItemToTarget: (params: {
     sourceItemId: string;
     targetParentItemId: string;
@@ -58,11 +78,38 @@ interface BranchCanvasViewProps {
   onDeleteItemCascade: (itemId: string) => Promise<void>;
 }
 
+function parseBatchLine(raw: string): { name: string; quantity: number; role: IngredientRole } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let role: IngredientRole = 'consumable';
+  let text = trimmed;
+  if (/^\[(tool|herramienta|h)\]\s+/i.test(text)) {
+    role = 'tool';
+    text = text.replace(/^\[(tool|herramienta|h)\]\s+/i, '').trim();
+  }
+
+  const qtyPrefix = text.match(/^(\d+)\s*[x×]\s+(.+)$/i);
+  if (qtyPrefix) {
+    return {
+      quantity: Math.max(1, Number(qtyPrefix[1]) || 1),
+      name: qtyPrefix[2].trim(),
+      role,
+    };
+  }
+  return { name: text, quantity: 1, role };
+}
+
 export function BranchCanvasView({
   items,
   recipes,
+  requestedFocus,
+  onOpenUnifiedCreator,
   onCreateRootNode,
   onAddIngredientBranch,
+  onAddMultipleIngredients,
+  onUpdateRecipeIngredient,
+  onUpdateNodeRecipeMeta,
   onConnectItemToTarget,
   onEditRecipe,
   onEditItem,
@@ -73,37 +120,36 @@ export function BranchCanvasView({
 }: BranchCanvasViewProps) {
   const [viewMode, setViewMode] = useState<'branch' | 'network'>('branch');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<VisualGraphEdge | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [zoom, setZoom] = useState(1);
   const [recipeOverrides, setRecipeOverrides] = useState<Record<string, string | 'BASE'>>({});
+  const [actionError, setActionError] = useState('');
 
-  // Quick root creator
+  // Quick root creator bar
   const [rootName, setRootName] = useState('');
   const [rootCategory, setRootCategory] = useState<string>('Building');
-  const [rootPurpose, setRootPurpose] = useState('');
   const [creatingRoot, setCreatingRoot] = useState(false);
 
-  // Active inline panel: branching, connecting, deleting node, or unlinking edge
-  const [branchingFromItemId, setBranchingFromItemId] = useState<string | null>(null);
-  const [connectingFromItemId, setConnectingFromItemId] = useState<string | null>(null);
-  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<VisualGraphEdge | null>(null);
-
-  // Inline branch inputs
-  const [branchParentCategory, setBranchParentCategory] = useState<string>('Crafting');
+  // Side inspector inputs
+  const ingInputRef = useRef<HTMLInputElement | null>(null);
   const [ingQuery, setIngQuery] = useState('');
   const [ingQty, setIngQty] = useState('1');
   const [ingRole, setIngRole] = useState<IngredientRole>('consumable');
   const [ingPurpose, setIngPurpose] = useState('');
-  const [submittingBranch, setSubmittingBranch] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
-  // Connect-to-other-branch inputs
-  const [targetQuery, setTargetQuery] = useState('');
-  const [selectedTargetItemId, setSelectedTargetItemId] = useState('');
-  const [targetCategory, setTargetCategory] = useState<string>('Building');
-  const [connectQty, setConnectQty] = useState('1');
+  // Inspector category / outputPurpose draft synced to selected node
+  const [metaCategory, setMetaCategory] = useState('Crafting');
+  const [metaPurpose, setMetaPurpose] = useState('');
+
+  // Connect-to-parent dropdown
+  const [connectTargetId, setConnectTargetId] = useState('');
   const [connectRole, setConnectRole] = useState<IngredientRole>('consumable');
-  const [connectPurpose, setConnectPurpose] = useState('');
+  const [connectQty, setConnectQty] = useState('1');
 
   // Panning by dragging background
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -115,12 +161,13 @@ export function BranchCanvasView({
     scrollTop: number;
   }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const itemMap = useMemo(() => getItemMap(items), [items]);
 
-  // Determine available root candidates (prefer items that have recipes, optionally filtered by category)
   const rootCandidates = useMemo(() => {
     const matchingRecipes = recipes.filter(
-      (r) => categoryFilter === 'ALL' || normalizeName(r.category || 'Crafting') === normalizeName(categoryFilter)
+      (r) =>
+        categoryFilter === 'ALL' ||
+        normalizeName(r.category || 'Crafting') === normalizeName(categoryFilter)
     );
     const outIds = new Set<string>();
     for (const r of matchingRecipes) {
@@ -143,42 +190,65 @@ export function BranchCanvasView({
         recipes,
         mode: viewMode,
         focusItemId: effectiveFocusId,
+        categoryFilter,
         recipeOverridesByItem: recipeOverrides,
       }),
-    [items, recipes, viewMode, effectiveFocusId, recipeOverrides]
+    [items, recipes, viewMode, effectiveFocusId, categoryFilter, recipeOverrides]
   );
 
-  const nodeById = useMemo(
-    () => new Map(graph.nodes.map((n) => [n.id, n])),
-    [graph.nodes]
-  );
+  const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
 
-  const branchingParentNode = branchingFromItemId ? nodeById.get(branchingFromItemId) : undefined;
-  const connectingSourceNode = connectingFromItemId ? nodeById.get(connectingFromItemId) : undefined;
-  const deletingNode = deletingItemId ? nodeById.get(deletingItemId) : undefined;
-  const incomingEdgesForDeletingNode = useMemo(
-    () =>
-      deletingItemId
-        ? graph.edges.filter((e) => e.toItemId === deletingItemId)
-        : [],
-    [deletingItemId, graph.edges]
+  const activeNodeId = useMemo(() => {
+    if (selectedNodeId && items.some((i) => i.id === selectedNodeId)) return selectedNodeId;
+    return effectiveFocusId;
+  }, [selectedNodeId, items, effectiveFocusId]);
+
+  const activeItem = activeNodeId ? itemMap.get(activeNodeId) : undefined;
+  const activeNodeInGraph: VisualGraphNode | undefined = activeNodeId
+    ? nodeById.get(activeNodeId)
+    : undefined;
+  const activeNodeRecipes = useMemo(
+    () => (activeNodeId ? getRecipesProducingItem(recipes, activeNodeId) : []),
+    [recipes, activeNodeId]
   );
+  const activeRecipe = activeNodeInGraph?.activeRecipe ?? activeNodeRecipes[0] ?? null;
+
+  useEffect(() => {
+    if (!requestedFocus) return;
+    setCategoryFilter('ALL');
+    setViewMode('branch');
+    setFocusItemId(requestedFocus.itemId);
+    setSelectedNodeId(requestedFocus.itemId);
+  }, [requestedFocus]);
+
+  useEffect(() => {
+    setMetaCategory(activeRecipe?.category || 'Crafting');
+    setMetaPurpose(activeRecipe?.outputPurpose || '');
+  }, [activeNodeId, activeRecipe?.id, activeRecipe?.category, activeRecipe?.outputPurpose]);
+
+  const parentUsagesOfActive = useMemo(() => {
+    if (!activeNodeId) return [];
+    return recipes
+      .map((rec) => {
+        const ing = rec.ingredients.find((i) => i.itemId === activeNodeId);
+        if (!ing) return null;
+        const out = rec.outputs.find((o) => o.isPrimary) ?? rec.outputs[0];
+        return {
+          recipe: rec,
+          ingredient: ing,
+          parentItem: out ? itemMap.get(out.itemId) : undefined,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [recipes, activeNodeId, itemMap]);
 
   const matchingExistingIngredients = useMemo(() => {
     const q = normalizeName(ingQuery);
     return items
-      .filter((i) => i.id !== branchingFromItemId)
+      .filter((i) => i.id !== activeNodeId)
       .filter((i) => !q || i.normalizedName.includes(q))
       .slice(0, 8);
-  }, [items, ingQuery, branchingFromItemId]);
-
-  const matchingTargetNodes = useMemo(() => {
-    const q = normalizeName(targetQuery);
-    return items
-      .filter((i) => i.id !== connectingFromItemId)
-      .filter((i) => !q || i.normalizedName.includes(q))
-      .slice(0, 10);
-  }, [items, targetQuery, connectingFromItemId]);
+  }, [items, ingQuery, activeNodeId]);
 
   const usedCategories = useMemo(() => {
     const set = new Set<string>();
@@ -188,75 +258,61 @@ export function BranchCanvasView({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [recipes]);
 
+  function focusNodeForBranching(nodeId: string, focusInput = true) {
+    setSelectedEdge(null);
+    setSelectedNodeId(nodeId);
+    if (focusInput) {
+      window.setTimeout(() => ingInputRef.current?.focus(), 30);
+    }
+  }
+
+  async function runSafely(fn: () => Promise<void>) {
+    setActionError('');
+    setSubmitting(true);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'No se pudo guardar el cambio.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleCreateRoot(e: FormEvent) {
     e.preventDefault();
     const trimmed = rootName.trim();
     if (!trimmed || creatingRoot) return;
+    setActionError('');
     setCreatingRoot(true);
     try {
       const newId = await onCreateRootNode({
         name: trimmed,
         category: rootCategory,
-        outputPurpose: rootPurpose.trim(),
+        outputPurpose: '',
       });
+      setCategoryFilter('ALL');
       setFocusItemId(newId);
       setSelectedNodeId(newId);
       setViewMode('branch');
-      setBranchingFromItemId(newId);
-      setBranchParentCategory(rootCategory);
       setRootName('');
-      setRootPurpose('');
+      window.setTimeout(() => ingInputRef.current?.focus(), 40);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'No se pudo crear el nodo raíz.');
     } finally {
       setCreatingRoot(false);
     }
   }
 
-  function openBranchComposer(node: VisualGraphNode) {
-    setConnectingFromItemId(null);
-    setDeletingItemId(null);
-    setSelectedEdge(null);
-    setBranchingFromItemId(node.id);
-    setSelectedNodeId(node.id);
-    setBranchParentCategory(node.activeRecipe?.category || 'Crafting');
-    setIngQuery('');
-    setIngQty('1');
-    setIngRole('consumable');
-    setIngPurpose('');
-  }
-
-  function openConnectComposer(node: VisualGraphNode) {
-    setBranchingFromItemId(null);
-    setDeletingItemId(null);
-    setSelectedEdge(null);
-    setConnectingFromItemId(node.id);
-    setSelectedNodeId(node.id);
-    setTargetQuery('');
-    setSelectedTargetItemId('');
-    setTargetCategory('Building');
-    setConnectQty('1');
-    setConnectRole('consumable');
-    setConnectPurpose('');
-  }
-
-  function openDeletePanel(node: VisualGraphNode) {
-    setBranchingFromItemId(null);
-    setConnectingFromItemId(null);
-    setSelectedEdge(null);
-    setDeletingItemId(node.id);
-    setSelectedNodeId(node.id);
-  }
-
-  async function handleSubmitBranch(e: FormEvent, existingItem?: Item) {
+  async function handleAddSingleIngredient(e: FormEvent, existingItem?: Item) {
     e.preventDefault();
-    if (!branchingFromItemId || submittingBranch) return;
+    if (!activeNodeId || submitting) return;
     const nameToUse = existingItem?.name ?? ingQuery.trim();
     if (!nameToUse) return;
 
-    setSubmittingBranch(true);
-    try {
-      const childId = await onAddIngredientBranch({
-        parentItemId: branchingFromItemId,
-        parentCategory: branchParentCategory,
+    await runSafely(async () => {
+      await onAddIngredientBranch({
+        parentItemId: activeNodeId,
+        parentCategory: metaCategory,
         ingredientName: nameToUse,
         existingIngredientItemId: existingItem?.id,
         quantity: Math.max(1, Math.floor(Number(ingQty) || 1)),
@@ -266,54 +322,52 @@ export function BranchCanvasView({
       setIngQuery('');
       setIngQty('1');
       setIngPurpose('');
-      setSelectedNodeId(childId);
-    } finally {
-      setSubmittingBranch(false);
-    }
+      window.setTimeout(() => ingInputRef.current?.focus(), 20);
+    });
   }
 
-  async function handleSubmitConnect(e: FormEvent) {
+  async function handleAddBulkIngredients(e: FormEvent) {
     e.preventDefault();
-    if (!connectingFromItemId || !selectedTargetItemId || submittingBranch) return;
-    setSubmittingBranch(true);
-    try {
-      await onConnectItemToTarget({
-        sourceItemId: connectingFromItemId,
-        targetParentItemId: selectedTargetItemId,
-        targetCategory,
-        quantity: Math.max(1, Math.floor(Number(connectQty) || 1)),
-        role: connectRole,
-        purposeNote: connectPurpose.trim(),
+    if (!activeNodeId || submitting) return;
+    const entries = bulkText
+      .split(/\r?\n|,/)
+      .map(parseBatchLine)
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    if (entries.length === 0) return;
+
+    await runSafely(async () => {
+      await onAddMultipleIngredients({
+        parentItemId: activeNodeId,
+        parentCategory: metaCategory,
+        entries,
       });
-      setConnectingFromItemId(null);
-      setFocusItemId(selectedTargetItemId);
-      setSelectedNodeId(selectedTargetItemId);
-    } finally {
-      setSubmittingBranch(false);
-    }
+      setBulkText('');
+      setBulkMode(false);
+    });
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Barra superior: crear raíz rápido + controles del mapa */}
+      {actionError && <div className="error-banner">{actionError}</div>}
+
+      {/* Barra superior del mapa */}
       <div className="panel" style={{ padding: 12 }}>
         <div
           style={{
             display: 'flex',
             flexWrap: 'wrap',
-            gap: 10,
+            gap: 8,
             alignItems: 'center',
             justifyContent: 'space-between',
           }}
         >
-          {/* Crear nodo raíz al vuelo */}
           <form onSubmit={(e) => void handleCreateRoot(e)} className="inline-row" style={{ flex: 1 }}>
             <select
               className="select"
-              style={{ width: 150 }}
+              style={{ width: 145 }}
               value={rootCategory}
               onChange={(e) => setRootCategory(e.target.value)}
-              title="Categoría estilo Project Zomboid"
             >
               {RECIPE_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -323,17 +377,10 @@ export function BranchCanvasView({
             </select>
             <input
               className="input"
-              style={{ flex: 1, minWidth: 180 }}
+              style={{ flex: 1, minWidth: 190 }}
               value={rootName}
               onChange={(e) => setRootName(e.target.value)}
-              placeholder="Nuevo nodo raíz (ej. Primitive Forge)..."
-            />
-            <input
-              className="input"
-              style={{ flex: 1, minWidth: 160 }}
-              value={rootPurpose}
-              onChange={(e) => setRootPurpose(e.target.value)}
-              placeholder="¿Para qué sirve este output? (opcional)"
+              placeholder="Nuevo nodo rápido (ej. Primitive Forge)..."
             />
             <button
               type="submit"
@@ -343,9 +390,12 @@ export function BranchCanvasView({
               <Plus size={15} /> Partir de aquí
             </button>
           </form>
+
+          <button type="button" className="btn btn-lime" onClick={onOpenUnifiedCreator}>
+            <ListPlus size={15} /> Nuevo ítem con varios ingredientes
+          </button>
         </div>
 
-        {/* Controles de vista, categoría y zoom */}
         <div
           className="inline-row"
           style={{
@@ -376,7 +426,7 @@ export function BranchCanvasView({
             {viewMode === 'branch' && rootCandidates.length > 0 && (
               <select
                 className="select"
-                style={{ width: 'auto', minWidth: 190 }}
+                style={{ width: 'auto', minWidth: 185 }}
                 value={effectiveFocusId ?? ''}
                 onChange={(e) => {
                   setFocusItemId(e.target.value);
@@ -426,218 +476,36 @@ export function BranchCanvasView({
             >
               <ZoomIn size={14} />
             </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                const el = scrollContainerRef.current;
+                if (!el) {
+                  setZoom(1);
+                  return;
+                }
+                const fitX = el.clientWidth / Math.max(1, graph.width);
+                const fitY = el.clientHeight / Math.max(1, graph.height);
+                const next = Math.max(0.45, Math.min(1, Number(Math.min(fitX, fitY).toFixed(2))));
+                setZoom(next);
+              }}
+            >
+              <Maximize2 size={13} /> Ajustar
+            </button>
             <button type="button" className="btn btn-sm" onClick={() => setZoom(1)}>
-              <Maximize2 size={13} /> 100%
+              100%
             </button>
           </div>
         </div>
       </div>
 
-      {/* Panel para conectar una rama existente como input de otra receta/rama */}
-      {connectingFromItemId && connectingSourceNode && (
-        <div
-          className="panel"
-          style={{
-            borderColor: 'var(--amber)',
-            background: 'rgba(30, 24, 16, 0.96)',
-          }}
-        >
-          <div className="panel-header" style={{ marginBottom: 8 }}>
-            <div className="inline-row">
-              <span className="badge badge-amber">Conectar rama</span>
-              <strong>{connectingSourceNode.item.name}</strong>
-              <span className="dim">se usará dentro de otra receta / nodo:</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setConnectingFromItemId(null)}
-            >
-              <X size={14} /> Cerrar
-            </button>
-          </div>
-
-          <form onSubmit={(e) => void handleSubmitConnect(e)} className="form-grid">
-            <div className="form-field">
-              <label className="field-label">Buscar nodo destino</label>
-              <div className="search-box" style={{ marginBottom: 4 }}>
-                <Search size={14} />
-                <input
-                  className="input"
-                  value={targetQuery}
-                  onChange={(e) => setTargetQuery(e.target.value)}
-                  placeholder="Filtrar nodos existentes..."
-                />
-              </div>
-              <select
-                className="select"
-                value={selectedTargetItemId}
-                onChange={(e) => setSelectedTargetItemId(e.target.value)}
-              >
-                <option value="">-- Elige receta / nodo destino --</option>
-                {matchingTargetNodes.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-field">
-              <label className="field-label">Categoría si destino aún no tenía receta</label>
-              <select
-                className="select"
-                value={targetCategory}
-                onChange={(e) => setTargetCategory(e.target.value)}
-              >
-                {RECIPE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-field">
-              <label className="field-label">Rol y cantidad</label>
-              <div className="inline-row">
-                <select
-                  className="select"
-                  style={{ flex: 1 }}
-                  value={connectRole}
-                  onChange={(e) => setConnectRole(e.target.value as IngredientRole)}
-                >
-                  <option value="consumable">Consumible</option>
-                  <option value="tool">Herramienta</option>
-                </select>
-                <input
-                  className="input"
-                  style={{ width: 80 }}
-                  type="number"
-                  min={1}
-                  value={connectQty}
-                  onChange={(e) => setConnectQty(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="form-field">
-              <label className="field-label">Para qué sirve en ese destino</label>
-              <div className="inline-row">
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={connectPurpose}
-                  onChange={(e) => setConnectPurpose(e.target.value)}
-                  placeholder="Opcional..."
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={!selectedTargetItemId || submittingBranch}
-                >
-                  <Link2 size={15} /> Conectar
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Panel para borrar/desconectar una rama o nodo */}
-      {deletingItemId && deletingNode && (
-        <div
-          className="panel"
-          style={{
-            borderColor: 'var(--rose)',
-            background: 'rgba(34, 18, 22, 0.96)',
-          }}
-        >
-          <div className="panel-header" style={{ marginBottom: 8 }}>
-            <div className="inline-row">
-              <span className="badge badge-rose">Borrar / Desconectar</span>
-              <strong>{deletingNode.item.name}</strong>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setDeletingItemId(null)}
-            >
-              <X size={14} /> Cancelar
-            </button>
-          </div>
-
-          <div className="inline-row" style={{ gap: 8 }}>
-            {incomingEdgesForDeletingNode.map((edge) => {
-              const parent = nodeById.get(edge.fromItemId);
-              return (
-                <button
-                  key={edge.id}
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={submittingBranch}
-                  onClick={() => {
-                    setSubmittingBranch(true);
-                    void onDisconnectBranch(edge.recipeId, edge.ingredientId).finally(() => {
-                      setSubmittingBranch(false);
-                      setDeletingItemId(null);
-                    });
-                  }}
-                >
-                  <Unlink size={14} /> Quitar de {parent?.item.name ?? 'receta padre'}
-                </button>
-              );
-            })}
-
-            {deletingNode.activeRecipe && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={submittingBranch}
-                onClick={() => {
-                  const recId = deletingNode.activeRecipe!.id;
-                  setSubmittingBranch(true);
-                  void onDeleteRecipe(recId).finally(() => {
-                    setSubmittingBranch(false);
-                    setDeletingItemId(null);
-                  });
-                }}
-              >
-                <Trash2 size={14} /> Borrar receta (mantener objeto)
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-danger btn-sm"
-              disabled={submittingBranch}
-              onClick={() => {
-                setSubmittingBranch(true);
-                void onDeleteItemCascade(deletingNode.id).finally(() => {
-                  setSubmittingBranch(false);
-                  setDeletingItemId(null);
-                  if (focusItemId === deletingNode.id) setFocusItemId(null);
-                });
-              }}
-            >
-              <Trash2 size={14} /> Eliminar nodo por completo
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Panel al pulsar un cable de conexión entre dos nodos */}
+      {/* Panel contextual al pulsar un cable */}
       {selectedEdge && (
-        <div
-          className="panel"
-          style={{
-            borderColor: 'var(--amber)',
-            background: 'rgba(28, 22, 14, 0.96)',
-          }}
-        >
+        <div className="panel" style={{ borderColor: 'var(--amber)', padding: '10px 14px' }}>
           <div className="inline-row" style={{ justifyContent: 'space-between' }}>
             <div className="inline-row">
-              <span className="badge badge-amber">Rama seleccionada</span>
+              <span className="badge badge-amber">Conexión seleccionada</span>
               <strong>{nodeById.get(selectedEdge.fromItemId)?.item.name ?? selectedEdge.fromItemId}</strong>
               <span className="dim">
                 ({selectedEdge.role === 'tool' ? 'herramienta' : 'usa'} {selectedEdge.quantity}×)
@@ -648,24 +516,17 @@ export function BranchCanvasView({
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
-                disabled={submittingBranch}
-                onClick={() => {
-                  setSubmittingBranch(true);
-                  void onDisconnectBranch(selectedEdge.recipeId, selectedEdge.ingredientId).finally(
-                    () => {
-                      setSubmittingBranch(false);
-                      setSelectedEdge(null);
-                    }
-                  );
-                }}
+                disabled={submitting}
+                onClick={() =>
+                  void runSafely(async () => {
+                    await onDisconnectBranch(selectedEdge.recipeId, selectedEdge.ingredientId);
+                    setSelectedEdge(null);
+                  })
+                }
               >
                 <Unlink size={14} /> Quitar esta rama
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSelectedEdge(null)}
-              >
+              <button type="button" className="btn btn-sm" onClick={() => setSelectedEdge(null)}>
                 <X size={14} />
               </button>
             </div>
@@ -673,471 +534,758 @@ export function BranchCanvasView({
         </div>
       )}
 
-      {/* Lienzo visual de ramas */}
+      {/* Workspace principal: Mapa sin obstáculos (izquierda) + Inspector de ramas (derecha) */}
       {items.length === 0 ? (
         <div className="empty-state">
-          <h2 style={{ marginTop: 0 }}>Empieza tu primer árbol por ramas (0 spoilers)</h2>
-          <p className="muted" style={{ maxWidth: 560, margin: '0 auto' }}>
-            Escribe arriba por ejemplo <strong>Primitive Forge</strong> con categoría{' '}
-            <strong>Building</strong> y pulsa <strong>Partir de aquí</strong>. Luego pulsa{' '}
-            <strong>+ Ramificar</strong> en el nodo para ir sacando{' '}
-            <em>Bucket of Clay</em>, <em>Stone Anvil</em> y sus sub-ramas al instante.
+          <h2 style={{ marginTop: 0 }}>Tu cuaderno empieza en blanco (0 spoilers)</h2>
+          <p className="muted" style={{ maxWidth: 560, margin: '0 auto 16px' }}>
+            Crea un ítem con sus ingredientes de golpe o parte desde un nodo raíz arriba (ej.{' '}
+            <strong>Primitive Forge</strong> en <strong>Building</strong>) y ve sacando sus ramas a
+            la derecha.
           </p>
+          <button type="button" className="btn btn-primary" onClick={onOpenUnifiedCreator}>
+            <Plus size={16} /> Crear primer ítem con ingredientes
+          </button>
         </div>
       ) : (
-        <div
-          ref={scrollContainerRef}
-          className="branch-canvas-viewport"
-          onMouseDown={(e) => {
-            if ((e.target as HTMLElement).closest('.canvas-node')) return;
-            const el = scrollContainerRef.current;
-            if (!el) return;
-            dragState.current = {
-              active: true,
-              startX: e.clientX,
-              startY: e.clientY,
-              scrollLeft: el.scrollLeft,
-              scrollTop: el.scrollTop,
-            };
-          }}
-          onMouseMove={(e) => {
-            if (!dragState.current.active || !scrollContainerRef.current) return;
-            const dx = e.clientX - dragState.current.startX;
-            const dy = e.clientY - dragState.current.startY;
-            scrollContainerRef.current.scrollLeft = dragState.current.scrollLeft - dx;
-            scrollContainerRef.current.scrollTop = dragState.current.scrollTop - dy;
-          }}
-          onMouseUp={() => {
-            dragState.current.active = false;
-          }}
-          onMouseLeave={() => {
-            dragState.current.active = false;
-          }}
-        >
+        <div className="branch-workspace-grid">
+          {/* LIENZO VISUAL */}
           <div
-            className="branch-canvas-stage"
-            style={{
-              width: (graph.width + (branchingParentNode ? 340 : 0)) * zoom,
-              height: (graph.height + (branchingParentNode ? 200 : 0)) * zoom,
+            ref={scrollContainerRef}
+            className="branch-canvas-viewport"
+            onMouseDown={(e) => {
+              if ((e.target as HTMLElement).closest('.canvas-node')) return;
+              const el = scrollContainerRef.current;
+              if (!el) return;
+              dragState.current = {
+                active: true,
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: el.scrollLeft,
+                scrollTop: el.scrollTop,
+              };
+            }}
+            onMouseMove={(e) => {
+              if (!dragState.current.active || !scrollContainerRef.current) return;
+              const dx = e.clientX - dragState.current.startX;
+              const dy = e.clientY - dragState.current.startY;
+              scrollContainerRef.current.scrollLeft = dragState.current.scrollLeft - dx;
+              scrollContainerRef.current.scrollTop = dragState.current.scrollTop - dy;
+            }}
+            onMouseUp={() => {
+              dragState.current.active = false;
+            }}
+            onMouseLeave={() => {
+              dragState.current.active = false;
             }}
           >
             <div
+              className="branch-canvas-stage"
               style={{
-                position: 'relative',
-                width: graph.width + (branchingParentNode ? 340 : 0),
-                height: graph.height + (branchingParentNode ? 200 : 0),
-                transform: `scale(${zoom})`,
-                transformOrigin: 'top left',
+                width: graph.width * zoom,
+                height: graph.height * zoom,
               }}
             >
-              {/* Cables SVG */}
-              <svg
-                width={graph.width}
-                height={graph.height}
-                style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+              <div
+                style={{
+                  position: 'relative',
+                  width: graph.width,
+                  height: graph.height,
+                  transform: `scale(${zoom})`,
+                  transformOrigin: 'top left',
+                }}
               >
-                {graph.edges.map((edge) => {
-                  const from = nodeById.get(edge.fromItemId);
-                  const to = nodeById.get(edge.toItemId);
-                  if (!from || !to) return null;
+                {/* Cables SVG */}
+                <svg
+                  width={graph.width}
+                  height={graph.height}
+                  style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+                >
+                  {graph.edges.map((edge) => {
+                    const from = nodeById.get(edge.fromItemId);
+                    const to = nodeById.get(edge.toItemId);
+                    if (!from || !to) return null;
 
-                  const x1 = from.x + GRAPH_NODE_WIDTH;
-                  const y1 = from.y + GRAPH_NODE_HEIGHT / 2;
-                  const x2 = to.x;
-                  const y2 = to.y + GRAPH_NODE_HEIGHT / 2;
-                  const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
-                  const d =
-                    x2 >= x1
-                      ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-                      : `M ${x1} ${y1} C ${x1 + 70} ${y1 - 80}, ${x2 - 70} ${y2 - 80}, ${x2} ${y2}`;
+                    const x1 = from.x + GRAPH_NODE_WIDTH;
+                    const y1 = from.y + GRAPH_NODE_HEIGHT / 2;
+                    const x2 = to.x;
+                    const y2 = to.y + GRAPH_NODE_HEIGHT / 2;
+                    const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
+                    const d =
+                      x2 >= x1
+                        ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+                        : `M ${x1} ${y1} C ${x1 + 70} ${y1 - 80}, ${x2 - 70} ${y2 - 80}, ${x2} ${y2}`;
 
-                  const isEdgeSelected = selectedEdge?.id === edge.id;
-                  const isHighlighted =
-                    isEdgeSelected ||
-                    selectedNodeId === edge.fromItemId ||
-                    selectedNodeId === edge.toItemId;
-                  const stroke = isEdgeSelected
-                    ? '#fb7185'
-                    : edge.isCycleEdge
-                    ? '#fb7185'
-                    : edge.role === 'tool'
-                    ? '#38bdf8'
-                    : isHighlighted
-                    ? '#f59e0b'
-                    : '#4b6356';
+                    const isEdgeSelected = selectedEdge?.id === edge.id;
+                    const isHighlighted =
+                      isEdgeSelected ||
+                      activeNodeId === edge.fromItemId ||
+                      activeNodeId === edge.toItemId;
+                    const stroke = isEdgeSelected
+                      ? '#fb7185'
+                      : edge.isCycleEdge
+                      ? '#fb7185'
+                      : edge.role === 'tool'
+                      ? '#38bdf8'
+                      : isHighlighted
+                      ? '#f59e0b'
+                      : '#4b6356';
 
-                  const midX = (x1 + x2) / 2;
-                  const midY = x2 >= x1 ? (y1 + y2) / 2 : Math.min(y1, y2) - 46;
+                    const midX = (x1 + x2) / 2;
+                    const midY = x2 >= x1 ? (y1 + y2) / 2 : Math.min(y1, y2) - 46;
+
+                    return (
+                      <g
+                        key={edge.id}
+                        style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedEdge(edge);
+                        }}
+                      >
+                        <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={stroke}
+                          strokeWidth={isHighlighted ? 2.6 : 1.8}
+                          strokeDasharray={edge.isCycleEdge || edge.role === 'tool' ? '5 4' : undefined}
+                        />
+                        <rect
+                          x={midX - 22}
+                          y={midY - 10}
+                          width={44}
+                          height={20}
+                          rx={6}
+                          fill="#0d1210"
+                          stroke={stroke}
+                          strokeWidth={1.2}
+                        />
+                        <text
+                          x={midX}
+                          y={midY + 4}
+                          textAnchor="middle"
+                          fill="#edf3ef"
+                          fontSize="11"
+                          fontFamily="ui-monospace, monospace"
+                          fontWeight="700"
+                        >
+                          {edge.role === 'tool' ? `T ${edge.quantity}×` : `${edge.quantity}×`}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+
+                {/* Nodos */}
+                {graph.nodes.map((node) => {
+                  const cat =
+                    node.activeRecipe?.category || (node.item.isBaseResource ? 'Base' : 'Sin receta');
+                  const catColor = node.activeRecipe
+                    ? getRecipeCategoryColor(node.activeRecipe.category)
+                    : '#64748b';
+                  const isSelected = activeNodeId === node.id;
+                  const isFocus = effectiveFocusId === node.id && viewMode === 'branch';
 
                   return (
-                    <g
-                      key={edge.id}
-                      style={{ pointerEvents: 'auto', cursor: 'pointer' }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setBranchingFromItemId(null);
-                        setConnectingFromItemId(null);
-                        setDeletingItemId(null);
-                        setSelectedEdge(edge);
+                    <div
+                      key={node.id}
+                      className={`canvas-node ${isSelected ? 'selected' : ''}`}
+                      style={{
+                        left: node.x,
+                        top: node.y,
+                        width: GRAPH_NODE_WIDTH,
+                        minHeight: GRAPH_NODE_HEIGHT,
+                        borderTop: `3px solid ${catColor}`,
                       }}
+                      onClick={() => focusNodeForBranching(node.id, false)}
                     >
-                      <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth={isHighlighted ? 2.6 : 1.8}
-                        strokeDasharray={edge.isCycleEdge || edge.role === 'tool' ? '5 4' : undefined}
-                      />
-                      <rect
-                        x={midX - 22}
-                        y={midY - 10}
-                        width={44}
-                        height={20}
-                        rx={6}
-                        fill="#0d1210"
-                        stroke={stroke}
-                        strokeWidth={1.2}
-                      />
-                      <text
-                        x={midX}
-                        y={midY + 4}
-                        textAnchor="middle"
-                        fill="#edf3ef"
-                        fontSize="11"
-                        fontFamily="ui-monospace, monospace"
-                        fontWeight="700"
-                      >
-                        {edge.role === 'tool' ? `T ${edge.quantity}×` : `${edge.quantity}×`}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-
-              {/* Nodos */}
-              {graph.nodes.map((node) => {
-                const cat = node.activeRecipe?.category || (node.item.isBaseResource ? 'Base' : 'Sin receta');
-                const catColor = node.activeRecipe
-                  ? getRecipeCategoryColor(node.activeRecipe.category)
-                  : '#64748b';
-                const isSelected = selectedNodeId === node.id;
-                const isFocus = effectiveFocusId === node.id && viewMode === 'branch';
-
-                return (
-                  <div
-                    key={node.id}
-                    className={`canvas-node ${isSelected ? 'selected' : ''}`}
-                    style={{
-                      left: node.x,
-                      top: node.y,
-                      width: GRAPH_NODE_WIDTH,
-                      minHeight: GRAPH_NODE_HEIGHT,
-                      borderTop: `3px solid ${catColor}`,
-                    }}
-                    onClick={() => setSelectedNodeId(node.id)}
-                  >
-                    <button
-                      type="button"
-                      className="node-add-handle"
-                      title="Añadir ingrediente / rama aquí (+)"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openBranchComposer(node);
-                      }}
-                    >
-                      <Plus size={15} />
-                    </button>
-
-                    <div className="list-card-top" style={{ gap: 4 }}>
-                      <span
-                        className="badge"
-                        style={{
-                          color: catColor,
-                          borderColor: catColor,
-                          background: 'rgba(13,18,16,0.9)',
+                      <button
+                        type="button"
+                        className="node-add-handle"
+                        title="Añadir ingredientes / ramas a este nodo (+)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          focusNodeForBranching(node.id, true);
                         }}
                       >
-                        {cat}
-                      </span>
-                      <div className="inline-row" style={{ gap: 4 }}>
-                        {node.usedInCount > 1 && (
-                          <span className="badge badge-amber" title="Conectado en múltiples recetas">
-                            <Link2 size={10} /> {node.usedInCount}
-                          </span>
-                        )}
-                        {isFocus && <span className="badge badge-lime">Raíz</span>}
+                        <Plus size={15} />
+                      </button>
+
+                      <div className="list-card-top" style={{ gap: 4 }}>
+                        <span
+                          className="badge"
+                          style={{
+                            color: catColor,
+                            borderColor: catColor,
+                            background: 'rgba(13,18,16,0.9)',
+                          }}
+                        >
+                          {cat}
+                        </span>
+                        <div className="inline-row" style={{ gap: 4 }}>
+                          {node.usedInCount > 1 && (
+                            <span className="badge badge-amber" title="Conectado en múltiples recetas">
+                              <Link2 size={10} /> {node.usedInCount}
+                            </span>
+                          )}
+                          {isFocus && <span className="badge badge-lime">Raíz</span>}
+                        </div>
                       </div>
-                    </div>
 
-                    <div
-                      style={{
-                        fontWeight: 700,
-                        fontSize: '0.94rem',
-                        marginTop: 5,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                      title={node.item.name}
-                    >
-                      {node.item.name}
-                    </div>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          fontSize: '0.94rem',
+                          marginTop: 5,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                        title={node.item.name}
+                      >
+                        {node.item.name}
+                      </div>
 
-                    <div
-                      className="dim"
-                      style={{
-                        marginTop: 3,
-                        height: 32,
-                        overflow: 'hidden',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                      }}
-                    >
-                      {node.activeRecipe?.outputPurpose
-                        ? `Output: ${node.activeRecipe.outputPurpose}`
-                        : node.item.inputUses.length > 0
-                        ? `Input: ${node.item.inputUses.join(' · ')}`
-                        : node.activeRecipe
-                        ? `${node.activeRecipe.ingredients.length} rama(s) de input`
-                        : 'Sin receta aún — pulsa + Ramificar'}
-                    </div>
-
-                    {/* Switch rápido si tiene >1 receta */}
-                    {node.availableRecipes.length > 1 && (
-                      <select
-                        className="select"
-                        style={{ marginTop: 4, padding: '2px 6px', fontSize: '0.72rem' }}
-                        value={recipeOverrides[node.id] ?? 'AUTO'}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setRecipeOverrides((prev) => {
-                            const next = { ...prev };
-                            if (val === 'AUTO') delete next[node.id];
-                            else next[node.id] = val;
-                            return next;
-                          });
+                      <div
+                        className="dim"
+                        style={{
+                          marginTop: 3,
+                          height: 30,
+                          overflow: 'hidden',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
                         }}
                       >
-                        <option value="AUTO">Auto ({node.availableRecipes[0]?.title})</option>
-                        {node.availableRecipes.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            [{r.category}] {r.title}
-                          </option>
-                        ))}
-                        <option value="BASE">Ocultar sub-ramas</option>
-                      </select>
-                    )}
+                        {node.activeRecipe?.outputPurpose
+                          ? `Output: ${node.activeRecipe.outputPurpose}`
+                          : node.item.inputUses.length > 0
+                          ? `Input: ${node.item.inputUses.join(' · ')}`
+                          : node.activeRecipe
+                          ? `${node.activeRecipe.ingredients.length} rama(s) de input`
+                          : 'Pulsa + para añadir ingredientes'}
+                      </div>
 
-                    {/* Acciones sobre la rama */}
-                    <div
-                      className="inline-row"
-                      style={{ marginTop: 7, justifyContent: 'space-between', gap: 4 }}
-                    >
-                      <button
-                        type="button"
-                        className="btn btn-lime btn-sm"
-                        style={{ padding: '3px 7px', fontSize: '0.73rem' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openBranchComposer(node);
-                        }}
-                        title="Añadir ingrediente o sub-rama aquí"
+                      <div
+                        className="inline-row"
+                        style={{ marginTop: 6, justifyContent: 'space-between', gap: 4 }}
                       >
-                        <Plus size={12} /> Ramificar
-                      </button>
+                        <button
+                          type="button"
+                          className="btn btn-lime btn-sm"
+                          style={{ padding: '3px 8px', fontSize: '0.73rem' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            focusNodeForBranching(node.id, true);
+                          }}
+                        >
+                          <Plus size={12} /> Ramificar
+                        </button>
 
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ padding: '3px 7px', fontSize: '0.73rem' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openConnectComposer(node);
-                        }}
-                        title="Conectar este nodo como input de otra receta"
-                      >
-                        <Link2 size={12} /> Conectar
-                      </button>
-
-                      <div className="inline-row" style={{ gap: 3 }}>
-                        {viewMode === 'network' && (
+                        <div className="inline-row" style={{ gap: 3 }}>
+                          {viewMode === 'network' && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '3px 6px' }}
+                              title="Enfocar rama desde aquí"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setFocusItemId(node.id);
+                                setSelectedNodeId(node.id);
+                                setViewMode('branch');
+                              }}
+                            >
+                              <GitBranch size={12} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-sm"
                             style={{ padding: '3px 6px' }}
-                            title="Enfocar rama desde aquí"
+                            title="Ver ficha completa de usos"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setFocusItemId(node.id);
-                              setViewMode('branch');
+                              onInspectItem(node.id);
                             }}
                           >
-                            <GitBranch size={12} />
+                            <Wrench size={12} />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '3px 6px' }}
-                          title={node.activeRecipe ? 'Editar receta' : 'Editar objeto'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (node.activeRecipe) onEditRecipe(node.activeRecipe);
-                            else onEditItem(node.item);
-                          }}
-                        >
-                          <Edit3 size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '3px 6px' }}
-                          title="Ver ficha completa de usos"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInspectItem(node.id);
-                          }}
-                        >
-                          <Wrench size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          style={{ padding: '3px 6px' }}
-                          title="Desconectar o borrar rama"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDeletePanel(node);
-                          }}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-              {/* Popover "+" directo junto al nodo para encadenar ingredientes con Enter */}
-              {branchingFromItemId && branchingParentNode && (
-                <div
-                  className="node-quick-popover"
-                  style={{
-                    left: branchingParentNode.x + GRAPH_NODE_WIDTH + 22,
-                    top: Math.max(12, branchingParentNode.y - 8),
-                  }}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="panel-header" style={{ marginBottom: 6 }}>
-                    <span className="badge badge-lime">
-                      + Rama en {branchingParentNode.item.name}
-                    </span>
+          {/* INSPECTOR LATERAL DE RAMAS (sin tapar jamás el grafo) */}
+          <aside className="branch-inspector">
+            {!activeItem ? (
+              <div className="muted">Pulsa cualquier nodo del mapa o su botón + para ramificarlo.</div>
+            ) : (
+              <>
+                <div className="panel-header" style={{ marginBottom: 0 }}>
+                  <div>
+                    <div className="section-label" style={{ marginBottom: 2 }}>
+                      Nodo seleccionado
+                    </div>
+                    <h3 style={{ margin: 0, fontSize: '1.08rem' }}>{activeItem.name}</h3>
+                  </div>
+                  <div className="inline-row" style={{ gap: 4 }}>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      style={{ padding: '2px 6px' }}
-                      onClick={() => setBranchingFromItemId(null)}
-                      aria-label="Cerrar"
+                      title={activeRecipe ? 'Edición avanzada de receta' : 'Editar objeto'}
+                      onClick={() => {
+                        if (activeRecipe) onEditRecipe(activeRecipe);
+                        else onEditItem(activeItem);
+                      }}
                     >
-                      <X size={13} />
+                      <Edit3 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title="Ver ficha de usos"
+                      onClick={() => onInspectItem(activeItem.id)}
+                    >
+                      <Search size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Switch rápido si hay más de 1 receta */}
+                {activeNodeRecipes.length > 1 && (
+                  <select
+                    className="select"
+                    value={recipeOverrides[activeItem.id] ?? 'AUTO'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRecipeOverrides((prev) => {
+                        const next = { ...prev };
+                        if (val === 'AUTO') delete next[activeItem.id];
+                        else next[activeItem.id] = val;
+                        return next;
+                      });
+                    }}
+                  >
+                    <option value="AUTO">Receta activa: {activeNodeRecipes[0]?.title}</option>
+                    {activeNodeRecipes.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        [{r.category}] {r.title}
+                      </option>
+                    ))}
+                    <option value="BASE">Ocultar sub-ramas (tratar como base)</option>
+                  </select>
+                )}
+
+                {/* Categoría y Para qué sirve el Output */}
+                <div className="section-box" style={{ marginBottom: 0 }}>
+                  <div className="form-field" style={{ marginBottom: 8 }}>
+                    <label className="field-label">Categoría</label>
+                    <select
+                      className="select"
+                      value={metaCategory}
+                      onChange={(e) => {
+                        const nextCat = e.target.value;
+                        setMetaCategory(nextCat);
+                        void runSafely(() =>
+                          onUpdateNodeRecipeMeta({
+                            itemId: activeItem.id,
+                            category: nextCat,
+                            outputPurpose: metaPurpose,
+                          })
+                        );
+                      }}
+                    >
+                      {RECIPE_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-field">
+                    <label className="field-label">¿Para qué sirve este Output?</label>
+                    <div className="inline-row">
+                      <input
+                        className="input"
+                        style={{ flex: 1, fontSize: '0.82rem' }}
+                        value={metaPurpose}
+                        onChange={(e) => setMetaPurpose(e.target.value)}
+                        onBlur={() => {
+                          if (metaPurpose !== (activeRecipe?.outputPurpose ?? '')) {
+                            void runSafely(() =>
+                              onUpdateNodeRecipeMeta({
+                                itemId: activeItem.id,
+                                category: metaCategory,
+                                outputPurpose: metaPurpose,
+                              })
+                            );
+                          }
+                        }}
+                        placeholder="Ej. Fundir metales / Arma ligera..."
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Ramas salientes actuales (ingredientes) */}
+                <div className="section-box" style={{ marginBottom: 0 }}>
+                  <div className="section-label" style={{ color: 'var(--lime)' }}>
+                    Ingredientes / Ramas de {activeItem.name} ({activeRecipe?.ingredients.length ?? 0})
+                  </div>
+
+                  {!activeRecipe || activeRecipe.ingredients.length === 0 ? (
+                    <div className="dim">
+                      Sin ingredientes aún. Añade varios abajo con <strong>+</strong> o Enter.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {activeRecipe.ingredients.map((ing) => {
+                        const childItem = itemMap.get(ing.itemId);
+                        const childHasSub = getRecipesProducingItem(recipes, ing.itemId).length > 0;
+                        return (
+                          <div
+                            key={ing.id}
+                            style={{
+                              padding: '6px 8px',
+                              borderRadius: 6,
+                              background: 'var(--bg-root)',
+                              border: '1px solid var(--border)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 4,
+                            }}
+                          >
+                            <div className="inline-row" style={{ justifyContent: 'space-between' }}>
+                              <button
+                                type="button"
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  padding: 0,
+                                  fontWeight: 600,
+                                  fontSize: '0.86rem',
+                                  textAlign: 'left',
+                                  color: 'var(--text-main)',
+                                }}
+                                onClick={() => focusNodeForBranching(ing.itemId, true)}
+                                title="Abrir este ingrediente para ramificarlo"
+                              >
+                                {childItem?.name ?? ing.itemId}
+                                {childHasSub ? ' ↳' : ''}
+                              </button>
+
+                              <div className="inline-row" style={{ gap: 4 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ padding: '2px 6px', fontSize: '0.72rem' }}
+                                  title="Ramificar este ingrediente"
+                                  onClick={() => focusNodeForBranching(ing.itemId, true)}
+                                >
+                                  <ArrowRight size={12} /> Ramificar
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  style={{ padding: '2px 6px' }}
+                                  title="Quitar esta rama"
+                                  disabled={submitting}
+                                  onClick={() =>
+                                    void runSafely(() =>
+                                      onDisconnectBranch(activeRecipe.id, ing.id)
+                                    )
+                                  }
+                                >
+                                  <X size={12} />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="inline-row" style={{ justifyContent: 'space-between' }}>
+                              <div className="stepper">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runSafely(() =>
+                                      onUpdateRecipeIngredient({
+                                        recipeId: activeRecipe.id,
+                                        ingredientId: ing.id,
+                                        quantity: Math.max(1, ing.quantity - 1),
+                                      })
+                                    )
+                                  }
+                                >
+                                  -
+                                </button>
+                                <span style={{ padding: '2px 8px', fontSize: '0.78rem' }}>
+                                  {ing.quantity}×
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runSafely(() =>
+                                      onUpdateRecipeIngredient({
+                                        recipeId: activeRecipe.id,
+                                        ingredientId: ing.id,
+                                        quantity: ing.quantity + 1,
+                                      })
+                                    )
+                                  }
+                                >
+                                  +
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                className={`chip-btn ${ing.role === 'tool' ? 'active' : ''}`}
+                                onClick={() =>
+                                  void runSafely(() =>
+                                    onUpdateRecipeIngredient({
+                                      recipeId: activeRecipe.id,
+                                      ingredientId: ing.id,
+                                      role: ing.role === 'tool' ? 'consumable' : 'tool',
+                                    })
+                                  )
+                                }
+                              >
+                                {ing.role === 'tool' ? 'Herramienta' : 'Consumible'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Añadir 1 o múltiples ingredientes rápido */}
+                <div className="section-box" style={{ marginBottom: 0, borderColor: 'rgba(132,204,22,0.4)' }}>
+                  <div className="panel-header" style={{ marginBottom: 6 }}>
+                    <div className="section-label" style={{ color: 'var(--lime)', marginBottom: 0 }}>
+                      + Añadir ingredientes
+                    </div>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => setBulkMode((v) => !v)}
+                    >
+                      {bulkMode ? 'Modo 1 a 1' : 'Pegar varios'}
                     </button>
                   </div>
 
-                  <form
-                    onSubmit={(e) => void handleSubmitBranch(e)}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-                  >
-                    {!branchingParentNode.activeRecipe && (
-                      <select
-                        className="select"
-                        style={{ padding: '5px 8px', fontSize: '0.8rem' }}
-                        value={branchParentCategory}
-                        onChange={(e) => setBranchParentCategory(e.target.value)}
-                      >
-                        {RECIPE_CATEGORIES.map((c) => (
-                          <option key={c} value={c}>
-                            Categoría: {c}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                  {!bulkMode ? (
+                    <form
+                      onSubmit={(e) => void handleAddSingleIngredient(e)}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                    >
+                      <div className="inline-row" style={{ gap: 6 }}>
+                        <input
+                          ref={ingInputRef}
+                          className="input"
+                          style={{ flex: 1 }}
+                          value={ingQuery}
+                          onChange={(e) => setIngQuery(e.target.value)}
+                          placeholder="Nombre + Enter (ej. Bucket of Clay)..."
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-lime btn-sm"
+                          disabled={!ingQuery.trim() || submitting}
+                          title="Añadir rama"
+                        >
+                          <Plus size={15} />
+                        </button>
+                      </div>
 
-                    <div className="inline-row" style={{ gap: 6 }}>
+                      <div className="inline-row" style={{ gap: 6 }}>
+                        <input
+                          className="input"
+                          style={{ width: 64, padding: '4px 6px', fontSize: '0.78rem' }}
+                          type="number"
+                          min={1}
+                          value={ingQty}
+                          onChange={(e) => setIngQty(e.target.value)}
+                          title="Cantidad"
+                        />
+                        <select
+                          className="select"
+                          style={{ flex: 1, padding: '4px 6px', fontSize: '0.78rem' }}
+                          value={ingRole}
+                          onChange={(e) => setIngRole(e.target.value as IngredientRole)}
+                        >
+                          <option value="consumable">Consumible</option>
+                          <option value="tool">Herramienta</option>
+                        </select>
+                      </div>
+
                       <input
                         className="input"
-                        style={{ flex: 1, padding: '6px 8px', fontSize: '0.84rem' }}
-                        value={ingQuery}
-                        onChange={(e) => setIngQuery(e.target.value)}
-                        placeholder="Ingrediente + Enter..."
-                        autoFocus
+                        style={{ padding: '4px 7px', fontSize: '0.78rem' }}
+                        value={ingPurpose}
+                        onChange={(e) => setIngPurpose(e.target.value)}
+                        placeholder="¿Para qué sirve este input? (opcional)"
+                      />
+
+                      {matchingExistingIngredients.length > 0 && (
+                        <div>
+                          <div className="dim" style={{ fontSize: '0.72rem', marginBottom: 3 }}>
+                            Conectar con rama existente:
+                          </div>
+                          <div className="badge-row">
+                            {matchingExistingIngredients.slice(0, 6).map((it) => (
+                              <button
+                                key={it.id}
+                                type="button"
+                                className="chip-btn"
+                                onClick={(e) => void handleAddSingleIngredient(e, it)}
+                              >
+                                <Link2 size={10} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                                {it.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </form>
+                  ) : (
+                    <form
+                      onSubmit={(e) => void handleAddBulkIngredients(e)}
+                      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                    >
+                      <textarea
+                        className="textarea"
+                        value={bulkText}
+                        onChange={(e) => setBulkText(e.target.value)}
+                        placeholder={'Uno por línea o separado por comas:\nBucket of Clay\nStone Anvil\n4x Logs\n[tool] Hammer'}
                       />
                       <button
                         type="submit"
                         className="btn btn-lime btn-sm"
-                        disabled={!ingQuery.trim() || submittingBranch}
-                        title="Añadir rama"
+                        disabled={!bulkText.trim() || submitting}
                       >
-                        <Plus size={14} />
+                        <Plus size={14} /> Añadir todas las ramas
                       </button>
-                    </div>
-
-                    <div className="inline-row" style={{ gap: 6 }}>
-                      <input
-                        className="input"
-                        style={{ width: 58, padding: '4px 6px', fontSize: '0.78rem' }}
-                        type="number"
-                        min={1}
-                        value={ingQty}
-                        onChange={(e) => setIngQty(e.target.value)}
-                        title="Cantidad"
-                      />
-                      <select
-                        className="select"
-                        style={{ flex: 1, padding: '4px 6px', fontSize: '0.78rem' }}
-                        value={ingRole}
-                        onChange={(e) => setIngRole(e.target.value as IngredientRole)}
-                      >
-                        <option value="consumable">Consumible</option>
-                        <option value="tool">Herramienta</option>
-                      </select>
-                    </div>
-
-                    <input
-                      className="input"
-                      style={{ padding: '4px 7px', fontSize: '0.77rem' }}
-                      value={ingPurpose}
-                      onChange={(e) => setIngPurpose(e.target.value)}
-                      placeholder="¿Para qué sirve este input? (opcional)"
-                    />
-                  </form>
-
-                  {matchingExistingIngredients.length > 0 && (
-                    <div style={{ marginTop: 6 }}>
-                      <div className="dim" style={{ fontSize: '0.71rem', marginBottom: 3 }}>
-                        Conectar existente:
-                      </div>
-                      <div className="badge-row">
-                        {matchingExistingIngredients.slice(0, 5).map((it) => (
-                          <button
-                            key={it.id}
-                            type="button"
-                            className="chip-btn"
-                            onClick={(e) => void handleSubmitBranch(e, it)}
-                          >
-                            <Link2 size={10} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-                            {it.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    </form>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
+
+                {/* Conectar este nodo hacia arriba (en qué se usa) */}
+                <div className="section-box" style={{ marginBottom: 0 }}>
+                  <div className="section-label">
+                    Usado como ingrediente en ({parentUsagesOfActive.length})
+                  </div>
+                  {parentUsagesOfActive.length > 0 && (
+                    <div className="badge-row" style={{ marginBottom: 8 }}>
+                      {parentUsagesOfActive.map((u) => (
+                        <button
+                          key={`${u.recipe.id}_${u.ingredient.id}`}
+                          type="button"
+                          className="chip-btn"
+                          onClick={() => {
+                            if (u.parentItem) focusNodeForBranching(u.parentItem.id, false);
+                          }}
+                        >
+                          {u.parentItem?.name ?? u.recipe.title} ({u.ingredient.quantity}×)
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="inline-row" style={{ gap: 6 }}>
+                    <select
+                      className="select"
+                      style={{ flex: 1, fontSize: '0.78rem', padding: '5px 7px' }}
+                      value={connectTargetId}
+                      onChange={(e) => setConnectTargetId(e.target.value)}
+                    >
+                      <option value="">Conectar dentro de otra receta...</option>
+                      {items
+                        .filter((i) => i.id !== activeItem.id)
+                        .map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {i.name}
+                          </option>
+                        ))}
+                    </select>
+                    <input
+                      className="input"
+                      style={{ width: 52, padding: '4px 6px', fontSize: '0.78rem' }}
+                      type="number"
+                      min={1}
+                      value={connectQty}
+                      onChange={(e) => setConnectQty(e.target.value)}
+                    />
+                    <select
+                      className="select"
+                      style={{ width: 92, padding: '4px 6px', fontSize: '0.78rem' }}
+                      value={connectRole}
+                      onChange={(e) => setConnectRole(e.target.value as IngredientRole)}
+                    >
+                      <option value="consumable">Cons.</option>
+                      <option value="tool">Herr.</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!connectTargetId || submitting}
+                      onClick={() => {
+                        if (!connectTargetId) return;
+                        void runSafely(async () => {
+                          await onConnectItemToTarget({
+                            sourceItemId: activeItem.id,
+                            targetParentItemId: connectTargetId,
+                            targetCategory: 'Building',
+                            quantity: Math.max(1, Math.floor(Number(connectQty) || 1)),
+                            role: connectRole,
+                            purposeNote: '',
+                          });
+                          setConnectTargetId('');
+                        });
+                      }}
+                    >
+                      <Link2 size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Acciones de borrado */}
+                <div className="inline-row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                  {activeRecipe && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={submitting}
+                      onClick={() => void runSafely(() => onDeleteRecipe(activeRecipe.id))}
+                    >
+                      <Trash2 size={13} /> Borrar receta
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={submitting}
+                    onClick={() =>
+                      void runSafely(async () => {
+                        await onDeleteItemCascade(activeItem.id);
+                        if (focusItemId === activeItem.id) setFocusItemId(null);
+                        if (selectedNodeId === activeItem.id) setSelectedNodeId(null);
+                      })
+                    }
+                  >
+                    <Trash2 size={13} /> Eliminar nodo
+                  </button>
+                </div>
+              </>
+            )}
+          </aside>
         </div>
       )}
     </div>

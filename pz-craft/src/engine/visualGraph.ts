@@ -1,11 +1,11 @@
 import { getItemMap, getRecipesProducingItem } from './craftGraph';
 import type { IngredientRole, Item, Recipe } from '../types/models';
 
-export const GRAPH_NODE_WIDTH = 268;
-export const GRAPH_NODE_HEIGHT = 128;
-export const GRAPH_COL_GAP = 92;
-export const GRAPH_ROW_GAP = 28;
-export const GRAPH_PADDING = 36;
+export const GRAPH_NODE_WIDTH = 236;
+export const GRAPH_NODE_HEIGHT = 122;
+export const GRAPH_COL_GAP = 72;
+export const GRAPH_ROW_GAP = 22;
+export const GRAPH_PADDING = 28;
 
 export interface VisualGraphNode {
   id: string;
@@ -42,6 +42,7 @@ export interface BuildVisualGraphOptions {
   recipes: Recipe[];
   mode: 'branch' | 'network';
   focusItemId?: string | null;
+  categoryFilter?: string;
   recipeOverridesByItem?: Record<string, string | 'BASE'>;
 }
 
@@ -50,7 +51,7 @@ export interface BuildVisualGraphOptions {
  * derecha = ramas de ingredientes/herramientas) sin duplicar nodos compartidos.
  */
 export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphResult {
-  const { items, recipes, mode, focusItemId, recipeOverridesByItem = {} } = options;
+  const { items, recipes, mode, focusItemId, categoryFilter = 'ALL', recipeOverridesByItem = {} } = options;
   if (items.length === 0) {
     return { nodes: [], edges: [], width: 640, height: 360 };
   }
@@ -144,7 +145,14 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
   } else {
     // Modo 'network': muestra todos los nodos conectados (o todos los existentes si aún no hay conexiones)
     const connectedIds = new Set<string>();
+    const normalizedCatFilter = categoryFilter.trim().toLowerCase();
     for (const rec of recipes) {
+      if (
+        categoryFilter !== 'ALL' &&
+        (rec.category || 'Crafting').trim().toLowerCase() !== normalizedCatFilter
+      ) {
+        continue;
+      }
       for (const out of rec.outputs) {
         if (itemMap.has(out.itemId)) connectedIds.add(out.itemId);
       }
@@ -153,7 +161,12 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
       }
     }
 
-    const targets = connectedIds.size > 0 ? Array.from(connectedIds) : items.map((i) => i.id);
+    const targets =
+      connectedIds.size > 0
+        ? Array.from(connectedIds)
+        : categoryFilter === 'ALL'
+        ? items.map((i) => i.id)
+        : [];
     for (const id of targets) {
       includedItemIds.add(id);
       depthMap.set(id, 0);

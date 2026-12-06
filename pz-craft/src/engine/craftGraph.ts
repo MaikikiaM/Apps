@@ -483,3 +483,54 @@ export function computeCascadeItemDeletion(
     remainingRecipes,
   };
 }
+
+export interface UpsertIngredientInput {
+  itemId: string;
+  role: 'consumable' | 'tool';
+  quantity: number;
+  purposeNote?: string;
+  alternativeItemIds?: string[];
+}
+
+/**
+ * Añade o fusiona un ingrediente dentro de una receta evitando cables duplicados
+ * si coincide mismo ítem y rol.
+ */
+export function upsertIngredientInRecipe(
+  recipe: Recipe,
+  input: UpsertIngredientInput
+): Recipe {
+  const safeQty = Math.max(1, Math.floor(input.quantity) || 1);
+  const cleanNote = (input.purposeNote ?? '').trim();
+  const existingIdx = recipe.ingredients.findIndex(
+    (ing) => ing.itemId === input.itemId && ing.role === input.role
+  );
+
+  const nextIngredients = [...recipe.ingredients];
+  if (existingIdx >= 0) {
+    const prev = nextIngredients[existingIdx];
+    nextIngredients[existingIdx] = {
+      ...prev,
+      quantity: prev.quantity + safeQty,
+      purposeNote: cleanNote || prev.purposeNote,
+      alternativeItemIds: Array.from(
+        new Set([...prev.alternativeItemIds, ...(input.alternativeItemIds ?? [])])
+      ),
+    };
+  } else {
+    nextIngredients.push({
+      id: createId('ing'),
+      role: input.role,
+      itemId: input.itemId,
+      alternativeItemIds: input.alternativeItemIds ?? [],
+      quantity: safeQty,
+      purposeNote: cleanNote,
+    });
+  }
+
+  return {
+    ...recipe,
+    ingredients: nextIngredients,
+    updatedAt: Date.now(),
+  };
+}

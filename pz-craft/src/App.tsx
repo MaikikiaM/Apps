@@ -18,6 +18,10 @@ import { ItemDetailPanel } from './components/ItemDetailPanel';
 import { ItemEditorModal } from './components/ItemEditorModal';
 import { RecipeEditorModal } from './components/RecipeEditorModal';
 import {
+  UnifiedItemCreatorModal,
+  type CreateItemWithIngredientsPayload,
+} from './components/UnifiedItemCreatorModal';
+import {
   computeCascadeItemDeletion,
   createId,
   disconnectIngredientFromRecipe,
@@ -25,6 +29,7 @@ import {
   getPrimaryOutput,
   getRecipesProducingItem,
   normalizeName,
+  upsertIngredientInRecipe,
 } from './engine/craftGraph';
 import { getFirebaseServices, isFirebaseConfigured } from './services/firebaseClient';
 import {
@@ -158,7 +163,12 @@ export function App() {
   const [itemQuery, setItemQuery] = useState('');
   const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
 
-  // Modals
+  // Modals & canvas focus sync
+  const [unifiedCreatorOpen, setUnifiedCreatorOpen] = useState(false);
+  const [requestedCanvasFocus, setRequestedCanvasFocus] = useState<{
+    itemId: string;
+    seq: number;
+  } | null>(null);
   const [itemModalState, setItemModalState] = useState<{ open: boolean; editing?: Item }>({
     open: false,
   });
@@ -243,6 +253,14 @@ export function App() {
   itemsRef.current = items;
   const recipesRef = useRef<Recipe[]>(recipes);
   recipesRef.current = recipes;
+
+  // Cola secuencial para evitar condiciones de carrera al pulsar Enter varias veces seguidas
+  const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = writeQueueRef.current.then(task, task);
+    writeQueueRef.current = next.catch(() => undefined);
+    return next;
+  }
 
   const itemMap = useMemo(() => getItemMap(items), [items]);
 
@@ -412,24 +430,26 @@ export function App() {
     role: IngredientRole;
     purposeNote: string;
   }) {
-    const existingRec = getRecipesProducingItem(recipesRef.current, params.parentItemId)[0];
     const parentItem = itemsRef.current.find((i) => i.id === params.parentItemId);
+    if (parentItem && parentItem.isBaseResource) {
+      await handleSaveItem({
+        ...parentItem,
+        isBaseResource: false,
+        updatedAt: Date.now(),
+      });
+    }
+
+    const existingRec = getRecipesProducingItem(recipesRef.current, params.parentItemId)[0];
     const now = Date.now();
-    const newIng = {
-      id: createId('ing'),
-      role: params.role,
-      itemId: params.ingredientItemId,
-      alternativeItemIds: [],
-      quantity: params.quantity,
-      purposeNote: params.purposeNote,
-    };
 
     if (existingRec) {
-      await handleSaveRecipe({
-        ...existingRec,
-        ingredients: [...existingRec.ingredients, newIng],
-        updatedAt: now,
+      const updated = upsertIngredientInRecipe(existingRec, {
+        itemId: params.ingredientItemId,
+        role: params.role,
+        quantity: params.quantity,
+        purposeNote: params.purposeNote,
       });
+      await handleSaveRecipe(updated);
     } else {
       await handleSaveRecipe({
         id: createId('rec'),
@@ -438,7 +458,16 @@ export function App() {
         outputs: [{ itemId: params.parentItemId, quantity: 1, isPrimary: true }],
         outputPurpose: '',
         outputTags: [],
-        ingredients: [newIng],
+        ingredients: [
+          {
+            id: createId('ing'),
+            role: params.role,
+            itemId: params.ingredientItemId,
+            alternativeItemIds: [],
+            quantity: Math.max(1, Math.floor(params.quantity) || 1),
+            purposeNote: params.purposeNote,
+          },
+        ],
         station: '',
         skillRequirement: '',
         magazineOrBook: '',
@@ -455,28 +484,112 @@ export function App() {
     category: string;
     outputPurpose: string;
   }): Promise<string> {
-    const rootItem = await handleQuickCreateItem(params.name);
-    const existingRec = getRecipesProducingItem(recipesRef.current, rootItem.id)[0];
-    const now = Date.now();
-    if (!existingRec) {
-      await handleSaveRecipe({
-        id: createId('rec'),
-        title: rootItem.name,
-        category: params.category || 'Crafting',
-        outputs: [{ itemId: rootItem.id, quantity: 1, isPrimary: true }],
-        outputPurpose: params.outputPurpose,
-        outputTags: [],
-        ingredients: [],
-        station: '',
-        skillRequirement: '',
-        magazineOrBook: '',
-        notes: '',
-        createdBy: user?.uid,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    return rootItem.id;
+    return enqueueWrite(async () => {
+      const rootItem = await handleQuickCreateItem(params.name);
+      const existingRec = getRecipesProducingItem(recipesRef.current, rootItem.id)[0];
+      const now = Date.now();
+      if (!existingRec) {
+        await handleSaveRecipe({
+          id: createId('rec'),
+          title: rootItem.name,
+          category: params.category || 'Crafting',
+          outputs: [{ itemId: rootItem.id, quantity: 1, isPrimary: true }],
+          outputPurpose: params.outputPurpose,
+          outputTags: [],
+          ingredients: [],
+          station: '',
+          skillRequirement: '',
+          magazineOrBook: '',
+          notes: '',
+          createdBy: user?.uid,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      return rootItem.id;
+    });
+  }
+
+  async function handleCreateItemWithIngredients(
+    payload: CreateItemWithIngredientsPayload
+  ): Promise<void> {
+    await enqueueWrite(async () => {
+      const now = Date.now();
+      const existingMain = itemsRef.current.find(
+        (i) => i.normalizedName === normalizeName(payload.name)
+      );
+      const mainItem: Item = existingMain
+        ? {
+            ...existingMain,
+            isBaseResource:
+              payload.ingredients.length > 0 ? false : existingMain.isBaseResource,
+            inputUses: Array.from(new Set([...existingMain.inputUses, ...payload.inputUses])),
+            updatedAt: now,
+          }
+        : {
+            id: createId('itm'),
+            name: payload.name,
+            normalizedName: normalizeName(payload.name),
+            category: 'Otro',
+            isBaseResource: payload.ingredients.length === 0 ? payload.isBaseResource : false,
+            inputUses: payload.inputUses,
+            notes: '',
+            createdBy: user?.uid,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      await handleSaveItem(mainItem);
+
+      if (payload.ingredients.length > 0 || !payload.isBaseResource) {
+        let targetRecipe = getRecipesProducingItem(recipesRef.current, mainItem.id)[0];
+        if (!targetRecipe) {
+          targetRecipe = {
+            id: createId('rec'),
+            title: mainItem.name,
+            category: payload.category || 'Crafting',
+            outputs: [{ itemId: mainItem.id, quantity: 1, isPrimary: true }],
+            outputPurpose: payload.outputPurpose,
+            outputTags: [],
+            ingredients: [],
+            station: '',
+            skillRequirement: '',
+            magazineOrBook: '',
+            notes: '',
+            createdBy: user?.uid,
+            createdAt: now,
+            updatedAt: now,
+          };
+        } else {
+          targetRecipe = {
+            ...targetRecipe,
+            category: payload.category || targetRecipe.category,
+            outputPurpose: payload.outputPurpose || targetRecipe.outputPurpose,
+          };
+        }
+
+        for (const row of payload.ingredients) {
+          const child = row.existingItemId
+            ? itemsRef.current.find((i) => i.id === row.existingItemId) ??
+              (await handleQuickCreateItem(row.name))
+            : await handleQuickCreateItem(row.name);
+
+          if (child.id === mainItem.id) continue;
+          targetRecipe = upsertIngredientInRecipe(targetRecipe, {
+            itemId: child.id,
+            role: row.role,
+            quantity: row.quantity,
+            purposeNote: row.purposeNote,
+          });
+        }
+
+        await handleSaveRecipe(targetRecipe);
+      }
+
+      setSelectedItemId(mainItem.id);
+      setRequestedCanvasFocus({ itemId: mainItem.id, seq: Date.now() });
+      setActiveTab('branches');
+    });
   }
 
   async function handleAddIngredientBranch(params: {
@@ -488,21 +601,111 @@ export function App() {
     role: IngredientRole;
     purposeNote: string;
   }): Promise<string> {
-    const childItem = params.existingIngredientItemId
-      ? items.find((i) => i.id === params.existingIngredientItemId) ??
-        (await handleQuickCreateItem(params.ingredientName))
-      : await handleQuickCreateItem(params.ingredientName);
+    return enqueueWrite(async () => {
+      const childItem = params.existingIngredientItemId
+        ? itemsRef.current.find((i) => i.id === params.existingIngredientItemId) ??
+          (await handleQuickCreateItem(params.ingredientName))
+        : await handleQuickCreateItem(params.ingredientName);
 
-    await upsertRecipeForBranch({
-      parentItemId: params.parentItemId,
-      parentCategory: params.parentCategory,
-      ingredientItemId: childItem.id,
-      quantity: params.quantity,
-      role: params.role,
-      purposeNote: params.purposeNote,
+      if (childItem.id === params.parentItemId) {
+        throw new Error('Un objeto no puede ser ingrediente directo de sí mismo.');
+      }
+
+      await upsertRecipeForBranch({
+        parentItemId: params.parentItemId,
+        parentCategory: params.parentCategory,
+        ingredientItemId: childItem.id,
+        quantity: params.quantity,
+        role: params.role,
+        purposeNote: params.purposeNote,
+      });
+
+      return childItem.id;
     });
+  }
 
-    return childItem.id;
+  async function handleAddMultipleIngredients(params: {
+    parentItemId: string;
+    parentCategory: string;
+    entries: Array<{ name: string; quantity: number; role: IngredientRole }>;
+  }): Promise<void> {
+    await enqueueWrite(async () => {
+      for (const entry of params.entries) {
+        const child = await handleQuickCreateItem(entry.name);
+        if (child.id === params.parentItemId) continue;
+        await upsertRecipeForBranch({
+          parentItemId: params.parentItemId,
+          parentCategory: params.parentCategory,
+          ingredientItemId: child.id,
+          quantity: entry.quantity,
+          role: entry.role,
+          purposeNote: '',
+        });
+      }
+    });
+  }
+
+  async function handleUpdateRecipeIngredient(params: {
+    recipeId: string;
+    ingredientId: string;
+    quantity?: number;
+    role?: IngredientRole;
+  }): Promise<void> {
+    await enqueueWrite(async () => {
+      const target = recipesRef.current.find((r) => r.id === params.recipeId);
+      if (!target) return;
+      const updated: Recipe = {
+        ...target,
+        ingredients: target.ingredients.map((ing) =>
+          ing.id === params.ingredientId
+            ? {
+                ...ing,
+                quantity: params.quantity !== undefined ? Math.max(1, params.quantity) : ing.quantity,
+                role: params.role ?? ing.role,
+              }
+            : ing
+        ),
+        updatedAt: Date.now(),
+      };
+      await handleSaveRecipe(updated);
+    });
+  }
+
+  async function handleUpdateNodeRecipeMeta(params: {
+    itemId: string;
+    category: string;
+    outputPurpose: string;
+  }): Promise<void> {
+    await enqueueWrite(async () => {
+      const existingRec = getRecipesProducingItem(recipesRef.current, params.itemId)[0];
+      const item = itemsRef.current.find((i) => i.id === params.itemId);
+      const now = Date.now();
+      if (existingRec) {
+        await handleSaveRecipe({
+          ...existingRec,
+          category: params.category || existingRec.category,
+          outputPurpose: params.outputPurpose.trim(),
+          updatedAt: now,
+        });
+      } else if (item) {
+        await handleSaveRecipe({
+          id: createId('rec'),
+          title: item.name,
+          category: params.category || 'Crafting',
+          outputs: [{ itemId: item.id, quantity: 1, isPrimary: true }],
+          outputPurpose: params.outputPurpose.trim(),
+          outputTags: [],
+          ingredients: [],
+          station: '',
+          skillRequirement: '',
+          magazineOrBook: '',
+          notes: '',
+          createdBy: user?.uid,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    });
   }
 
   async function handleConnectItemToTarget(params: {
@@ -513,13 +716,18 @@ export function App() {
     role: IngredientRole;
     purposeNote: string;
   }): Promise<void> {
-    await upsertRecipeForBranch({
-      parentItemId: params.targetParentItemId,
-      parentCategory: params.targetCategory,
-      ingredientItemId: params.sourceItemId,
-      quantity: params.quantity,
-      role: params.role,
-      purposeNote: params.purposeNote,
+    await enqueueWrite(async () => {
+      if (params.sourceItemId === params.targetParentItemId) {
+        throw new Error('No puedes conectar un nodo consigo mismo.');
+      }
+      await upsertRecipeForBranch({
+        parentItemId: params.targetParentItemId,
+        parentCategory: params.targetCategory,
+        ingredientItemId: params.sourceItemId,
+        quantity: params.quantity,
+        role: params.role,
+        purposeNote: params.purposeNote,
+      });
     });
   }
 
@@ -719,17 +927,17 @@ export function App() {
         <div className="topbar-actions">
           <button
             type="button"
-            className="btn"
-            onClick={() => setItemModalState({ open: true })}
+            className="btn btn-primary"
+            onClick={() => setUnifiedCreatorOpen(true)}
           >
-            <Plus size={15} /> Objeto
+            <Plus size={15} /> Nuevo Ítem / Receta
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn"
             onClick={() => setRecipeModalState({ open: true })}
           >
-            <Plus size={15} /> Nueva Receta
+            <Plus size={15} /> Receta avanzada
           </button>
         </div>
       </header>
@@ -742,8 +950,13 @@ export function App() {
           <BranchCanvasView
             items={items}
             recipes={recipes}
+            requestedFocus={requestedCanvasFocus}
+            onOpenUnifiedCreator={() => setUnifiedCreatorOpen(true)}
             onCreateRootNode={handleCreateRootNode}
             onAddIngredientBranch={handleAddIngredientBranch}
+            onAddMultipleIngredients={handleAddMultipleIngredients}
+            onUpdateRecipeIngredient={handleUpdateRecipeIngredient}
+            onUpdateNodeRecipeMeta={handleUpdateNodeRecipeMeta}
             onConnectItemToTarget={handleConnectItemToTarget}
             onEditRecipe={(r) => setRecipeModalState({ open: true, editing: r })}
             onEditItem={(it) => setItemModalState({ open: true, editing: it })}
@@ -1046,6 +1259,14 @@ export function App() {
       </main>
 
       {/* MODALES */}
+      {unifiedCreatorOpen && (
+        <UnifiedItemCreatorModal
+          items={items}
+          onCreate={handleCreateItemWithIngredients}
+          onClose={() => setUnifiedCreatorOpen(false)}
+        />
+      )}
+
       {itemModalState.open && (
         <ItemEditorModal
           existingItem={itemModalState.editing}

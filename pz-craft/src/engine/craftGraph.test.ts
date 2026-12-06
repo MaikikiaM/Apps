@@ -6,6 +6,7 @@ import {
   getItemUsageSummary,
   normalizeName,
   parseAndValidateBackup,
+  upsertIngredientInRecipe,
 } from './craftGraph';
 import type { Item, Recipe } from '../types/models';
 
@@ -369,5 +370,35 @@ describe('craftGraph engine', () => {
     const delForge = computeCascadeItemDeletion([forge, clay, stone], [rForge], 'forge');
     expect(delForge.deletedRecipeIds).toEqual(['rForge']);
     expect(delForge.remainingRecipes).toHaveLength(0);
+  });
+
+  it('añade o fusiona múltiples ingredientes en una receta sin duplicar cables del mismo rol', () => {
+    const forge = makeItem('forge', 'Primitive Forge');
+    const rec: Recipe = {
+      id: 'rec_1',
+      title: forge.name,
+      category: 'Building',
+      outputs: [{ itemId: forge.id, quantity: 1, isPrimary: true }],
+      outputPurpose: '',
+      outputTags: [],
+      ingredients: [],
+      station: '',
+      skillRequirement: '',
+      magazineOrBook: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    let updated = upsertIngredientInRecipe(rec, { itemId: 'bucket', role: 'consumable', quantity: 1 });
+    updated = upsertIngredientInRecipe(updated, { itemId: 'anvil', role: 'consumable', quantity: 1 });
+    updated = upsertIngredientInRecipe(updated, { itemId: 'logs', role: 'consumable', quantity: 4 });
+    // Repetir logs como consumible suma cantidad en lugar de duplicar arista
+    updated = upsertIngredientInRecipe(updated, { itemId: 'logs', role: 'consumable', quantity: 2 });
+    // Mismo item como herramienta sí es un rol distinto
+    updated = upsertIngredientInRecipe(updated, { itemId: 'hammer', role: 'tool', quantity: 1 });
+
+    expect(updated.ingredients).toHaveLength(4);
+    expect(updated.ingredients.find((i) => i.itemId === 'logs')?.quantity).toBe(6);
   });
 });
