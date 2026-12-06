@@ -1750,6 +1750,7 @@ Ref.6012574"
   * [07/12/2026 00:02]: "no veo que cueste 5 euros el esp32 + wled. Encuentrame un articulo en amazon asi por menos de 10 euros"
   * [07/12/2026 00:04]: "y no seria mejor idea abrirlo, cambiar la pieza que haya que cambiar y cerrarlo?"
   * [07/12/2026 00:25]: "<2 imágenes adjuntas de la placa PCB RGB0088HC+IR abiertas: anverso 20231226 + reverso con pads U_TXD1/U_RXD1/GND/CEN/VCC1>"
+  * [07/12/2026 00:26]: "dice gemini en otro chat que no tiene wifi"
 - Cambios Implementados:
   * Creada nueva aplicación autónoma `quigg-led-local/` (**QuiggLocal v1.0.0**) equivalente y superior a la app oficial de QUIGG/Smart Life, enfocada en tira LED RGBIC 6 m · 24 V · 3 W/m (18 W máx.) · IP65 con control 100% local y auditoría transparente:
     - Frontend React + TypeScript + Vite (`src/App.tsx`, `ControlTab.tsx`, `ScenesMusicTab.tsx`, `SchedulesLocationsTab.tsx`, `PrivacyAuditTab.tsx`, `StripPreviewBanner.tsx`): interruptor maestro ON/OFF con telemetría estimada (W y A a 24 V), brillo maestro, color sólido HSV, blanco CCT 2700K–6500K, pintor RGBIC interactivo de 6 metros (pincel, espejo, cubo, degradado, borrador, 10–60 segmentos), 16 escenas dinámicas preconfiguradas, creador DIY local, sincronización musical por micrófono en RAM (Web Audio FFT sin grabación ni envíos), cuenta atrás, rutinas horarias semanales y gestor multi-tira/ubicaciones.
