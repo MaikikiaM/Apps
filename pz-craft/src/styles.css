@@ -731,7 +731,7 @@ button {
   right: 12px;
   bottom: 8px;
   z-index: 20;
-  pointer-events: none;
+  cursor: pointer;
   padding: 3px 10px;
   border-radius: 999px;
   border: 1.5px solid #22d3ee;
@@ -742,4 +742,9 @@ button {
   font-weight: 700;
   letter-spacing: 0.05em;
   animation: neonVersionGlow 3.2s ease-in-out infinite;
+  transition: transform 0.15s ease;
+}
+
+.app-version-corner:hover {
+  transform: scale(1.07);
 }

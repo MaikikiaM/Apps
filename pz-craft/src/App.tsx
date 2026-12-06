@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { BranchCanvasView } from './components/BranchCanvasView';
+import { ChangelogModal } from './components/ChangelogModal';
 import { CoopBackupView } from './components/CoopBackupView';
 import { CraftTreeView } from './components/CraftTreeView';
 import { ItemDetailPanel } from './components/ItemDetailPanel';
@@ -165,6 +166,7 @@ export function App() {
 
   // Modals & canvas focus sync
   const [unifiedCreatorOpen, setUnifiedCreatorOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [requestedCanvasFocus, setRequestedCanvasFocus] = useState<{
     itemId: string;
     seq: number;
@@ -1287,9 +1289,22 @@ export function App() {
         />
       )}
 
-      <div className="app-version-corner" aria-label="Versión de la aplicación">
+      {changelogOpen && (
+        <ChangelogModal
+          currentVersion={__APP_VERSION__}
+          onClose={() => setChangelogOpen(false)}
+        />
+      )}
+
+      <button
+        type="button"
+        className="app-version-corner"
+        aria-label="Ver historial de versiones"
+        title="Pulsa para ver el historial de versiones (x.x.0)"
+        onClick={() => setChangelogOpen(true)}
+      >
         v{__APP_VERSION__}
-      </div>
+      </button>
     </div>
   );
 }

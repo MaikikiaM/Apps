@@ -1601,3 +1601,15 @@ SESIÓN: 06/12/2026 - ESTILO NEÓN EN INSIGNIA DE VERSIÓN (PZ-CRAFT v1.5.2)
 - Verificación:
   * `npm.cmd test`: 11/11 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - HISTORIAL DE VERSIONES X.X.0 AL PULSAR INSIGNIA NEÓN (v1.5.3)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 02:07]: "y deberia haber un log de versiones de qué se añade o cambia. Solamente que se actualice cuando se pase una decima o una unidad, no la centesima (solo para las "x" en la estructura x.x.n vaya)"
+- Cambios Implementados:
+  * `pz-craft/src/constants/changelog.ts` y `pz-craft/src/constants/changelog.test.ts`: Historial estructurado que solo admite entradas `x.x.0` (`1.0.0` a `1.5.0`, validado por test unitario).
+  * `pz-craft/src/components/ChangelogModal.tsx`, `pz-craft/src/App.tsx`, `pz-craft/src/styles.css` y `pz-craft/package.json` (`1.5.3`): La insignia neón de la esquina ahora es clickable y abre el modal de historial de versiones.
+- Verificación:
+  * `npm.cmd test`: 4/4 archivos, 12/12 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
