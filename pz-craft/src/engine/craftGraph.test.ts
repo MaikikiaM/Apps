@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCraftPlan,
+  computeCascadeItemDeletion,
+  disconnectIngredientFromRecipe,
   getItemUsageSummary,
   normalizeName,
   parseAndValidateBackup,
@@ -328,5 +330,44 @@ describe('craftGraph engine', () => {
     expect(parsed.recipes[0].ingredients[0].role).toBe('consumable');
 
     expect(() => parseAndValidateBackup('{"foo":1}')).toThrow();
+  });
+
+  it('desconecta ramas de una receta y realiza borrado en cascada limpio', () => {
+    const forge = makeItem('forge', 'Primitive Forge');
+    const clay = makeItem('clay', 'Clay', true);
+    const stone = makeItem('stone', 'Stone', true);
+
+    const rForge: Recipe = {
+      id: 'rForge',
+      title: 'Primitive Forge',
+      category: 'Building',
+      outputs: [{ itemId: 'forge', quantity: 1, isPrimary: true }],
+      outputPurpose: '',
+      outputTags: [],
+      ingredients: [
+        { id: 'ing1', role: 'consumable', itemId: 'clay', alternativeItemIds: ['stone'], quantity: 2, purposeNote: '' },
+        { id: 'ing2', role: 'consumable', itemId: 'stone', alternativeItemIds: [], quantity: 4, purposeNote: '' },
+      ],
+      station: '',
+      skillRequirement: '',
+      magazineOrBook: '',
+      notes: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    const disconnected = disconnectIngredientFromRecipe(rForge, { ingredientId: 'ing2' });
+    expect(disconnected.ingredients.map((i) => i.id)).toEqual(['ing1']);
+
+    const plan = computeCascadeItemDeletion([forge, clay, stone], [rForge], 'stone');
+    expect(plan.deletedRecipeIds).toEqual([]);
+    expect(plan.updatedRecipes).toHaveLength(1);
+    expect(plan.updatedRecipes[0].ingredients).toHaveLength(1);
+    expect(plan.updatedRecipes[0].ingredients[0].alternativeItemIds).toEqual([]);
+    expect(plan.remainingItems.map((i) => i.id)).toEqual(['forge', 'clay']);
+
+    const delForge = computeCascadeItemDeletion([forge, clay, stone], [rForge], 'forge');
+    expect(delForge.deletedRecipeIds).toEqual(['rForge']);
+    expect(delForge.remainingRecipes).toHaveLength(0);
   });
 });

@@ -7,6 +7,8 @@ import {
   Network,
   Plus,
   Search,
+  Trash2,
+  Unlink,
   Wrench,
   X,
   ZoomIn,
@@ -18,6 +20,7 @@ import {
   buildVisualGraph,
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
+  type VisualGraphEdge,
   type VisualGraphNode,
 } from '../engine/visualGraph';
 import type { IngredientRole, Item, Recipe } from '../types/models';
@@ -50,6 +53,9 @@ interface BranchCanvasViewProps {
   onEditRecipe: (recipe: Recipe) => void;
   onEditItem: (item: Item) => void;
   onInspectItem: (itemId: string) => void;
+  onDisconnectBranch: (recipeId: string, ingredientId: string) => Promise<void>;
+  onDeleteRecipe: (recipeId: string) => Promise<void>;
+  onDeleteItemCascade: (itemId: string) => Promise<void>;
 }
 
 export function BranchCanvasView({
@@ -61,6 +67,9 @@ export function BranchCanvasView({
   onEditRecipe,
   onEditItem,
   onInspectItem,
+  onDisconnectBranch,
+  onDeleteRecipe,
+  onDeleteItemCascade,
 }: BranchCanvasViewProps) {
   const [viewMode, setViewMode] = useState<'branch' | 'network'>('branch');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
@@ -74,9 +83,11 @@ export function BranchCanvasView({
   const [rootPurpose, setRootPurpose] = useState('');
   const [creatingRoot, setCreatingRoot] = useState(false);
 
-  // Active inline panel: either branching out from a node OR connecting a node to another branch
+  // Active inline panel: branching, connecting, deleting node, or unlinking edge
   const [branchingFromItemId, setBranchingFromItemId] = useState<string | null>(null);
   const [connectingFromItemId, setConnectingFromItemId] = useState<string | null>(null);
+  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<VisualGraphEdge | null>(null);
 
   // Inline branch inputs
   const [branchParentCategory, setBranchParentCategory] = useState<string>('Crafting');
@@ -144,6 +155,14 @@ export function BranchCanvasView({
 
   const branchingParentNode = branchingFromItemId ? nodeById.get(branchingFromItemId) : undefined;
   const connectingSourceNode = connectingFromItemId ? nodeById.get(connectingFromItemId) : undefined;
+  const deletingNode = deletingItemId ? nodeById.get(deletingItemId) : undefined;
+  const incomingEdgesForDeletingNode = useMemo(
+    () =>
+      deletingItemId
+        ? graph.edges.filter((e) => e.toItemId === deletingItemId)
+        : [],
+    [deletingItemId, graph.edges]
+  );
 
   const matchingExistingIngredients = useMemo(() => {
     const q = normalizeName(ingQuery);
@@ -194,6 +213,8 @@ export function BranchCanvasView({
 
   function openBranchComposer(node: VisualGraphNode) {
     setConnectingFromItemId(null);
+    setDeletingItemId(null);
+    setSelectedEdge(null);
     setBranchingFromItemId(node.id);
     setSelectedNodeId(node.id);
     setBranchParentCategory(node.activeRecipe?.category || 'Crafting');
@@ -205,6 +226,8 @@ export function BranchCanvasView({
 
   function openConnectComposer(node: VisualGraphNode) {
     setBranchingFromItemId(null);
+    setDeletingItemId(null);
+    setSelectedEdge(null);
     setConnectingFromItemId(node.id);
     setSelectedNodeId(node.id);
     setTargetQuery('');
@@ -213,6 +236,14 @@ export function BranchCanvasView({
     setConnectQty('1');
     setConnectRole('consumable');
     setConnectPurpose('');
+  }
+
+  function openDeletePanel(node: VisualGraphNode) {
+    setBranchingFromItemId(null);
+    setConnectingFromItemId(null);
+    setSelectedEdge(null);
+    setDeletingItemId(node.id);
+    setSelectedNodeId(node.id);
   }
 
   async function handleSubmitBranch(e: FormEvent, existingItem?: Item) {
@@ -639,6 +670,135 @@ export function BranchCanvasView({
         </div>
       )}
 
+      {/* Panel para borrar/desconectar una rama o nodo */}
+      {deletingItemId && deletingNode && (
+        <div
+          className="panel"
+          style={{
+            borderColor: 'var(--rose)',
+            background: 'rgba(34, 18, 22, 0.96)',
+          }}
+        >
+          <div className="panel-header" style={{ marginBottom: 8 }}>
+            <div className="inline-row">
+              <span className="badge badge-rose">Borrar / Desconectar</span>
+              <strong>{deletingNode.item.name}</strong>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setDeletingItemId(null)}
+            >
+              <X size={14} /> Cancelar
+            </button>
+          </div>
+
+          <div className="inline-row" style={{ gap: 8 }}>
+            {incomingEdgesForDeletingNode.map((edge) => {
+              const parent = nodeById.get(edge.fromItemId);
+              return (
+                <button
+                  key={edge.id}
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={submittingBranch}
+                  onClick={() => {
+                    setSubmittingBranch(true);
+                    void onDisconnectBranch(edge.recipeId, edge.ingredientId).finally(() => {
+                      setSubmittingBranch(false);
+                      setDeletingItemId(null);
+                    });
+                  }}
+                >
+                  <Unlink size={14} /> Quitar de {parent?.item.name ?? 'receta padre'}
+                </button>
+              );
+            })}
+
+            {deletingNode.activeRecipe && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={submittingBranch}
+                onClick={() => {
+                  const recId = deletingNode.activeRecipe!.id;
+                  setSubmittingBranch(true);
+                  void onDeleteRecipe(recId).finally(() => {
+                    setSubmittingBranch(false);
+                    setDeletingItemId(null);
+                  });
+                }}
+              >
+                <Trash2 size={14} /> Borrar receta (mantener objeto)
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={submittingBranch}
+              onClick={() => {
+                setSubmittingBranch(true);
+                void onDeleteItemCascade(deletingNode.id).finally(() => {
+                  setSubmittingBranch(false);
+                  setDeletingItemId(null);
+                  if (focusItemId === deletingNode.id) setFocusItemId(null);
+                });
+              }}
+            >
+              <Trash2 size={14} /> Eliminar nodo por completo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Panel al pulsar un cable de conexión entre dos nodos */}
+      {selectedEdge && (
+        <div
+          className="panel"
+          style={{
+            borderColor: 'var(--amber)',
+            background: 'rgba(28, 22, 14, 0.96)',
+          }}
+        >
+          <div className="inline-row" style={{ justifyContent: 'space-between' }}>
+            <div className="inline-row">
+              <span className="badge badge-amber">Rama seleccionada</span>
+              <strong>{nodeById.get(selectedEdge.fromItemId)?.item.name ?? selectedEdge.fromItemId}</strong>
+              <span className="dim">
+                ({selectedEdge.role === 'tool' ? 'herramienta' : 'usa'} {selectedEdge.quantity}×)
+              </span>
+              <strong>{nodeById.get(selectedEdge.toItemId)?.item.name ?? selectedEdge.toItemId}</strong>
+            </div>
+            <div className="inline-row">
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={submittingBranch}
+                onClick={() => {
+                  setSubmittingBranch(true);
+                  void onDisconnectBranch(selectedEdge.recipeId, selectedEdge.ingredientId).finally(
+                    () => {
+                      setSubmittingBranch(false);
+                      setSelectedEdge(null);
+                    }
+                  );
+                }}
+              >
+                <Unlink size={14} /> Quitar esta rama
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setSelectedEdge(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Lienzo visual de ramas */}
       {items.length === 0 ? (
         <div className="empty-state">
@@ -717,9 +877,14 @@ export function BranchCanvasView({
                       ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
                       : `M ${x1} ${y1} C ${x1 + 70} ${y1 - 80}, ${x2 - 70} ${y2 - 80}, ${x2} ${y2}`;
 
+                  const isEdgeSelected = selectedEdge?.id === edge.id;
                   const isHighlighted =
-                    selectedNodeId === edge.fromItemId || selectedNodeId === edge.toItemId;
-                  const stroke = edge.isCycleEdge
+                    isEdgeSelected ||
+                    selectedNodeId === edge.fromItemId ||
+                    selectedNodeId === edge.toItemId;
+                  const stroke = isEdgeSelected
+                    ? '#fb7185'
+                    : edge.isCycleEdge
                     ? '#fb7185'
                     : edge.role === 'tool'
                     ? '#38bdf8'
@@ -731,7 +896,18 @@ export function BranchCanvasView({
                   const midY = x2 >= x1 ? (y1 + y2) / 2 : Math.min(y1, y2) - 46;
 
                   return (
-                    <g key={edge.id}>
+                    <g
+                      key={edge.id}
+                      style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setBranchingFromItemId(null);
+                        setConnectingFromItemId(null);
+                        setDeletingItemId(null);
+                        setSelectedEdge(edge);
+                      }}
+                    >
+                      <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
                       <path
                         d={d}
                         fill="none"
@@ -740,14 +916,14 @@ export function BranchCanvasView({
                         strokeDasharray={edge.isCycleEdge || edge.role === 'tool' ? '5 4' : undefined}
                       />
                       <rect
-                        x={midX - 20}
+                        x={midX - 22}
                         y={midY - 10}
-                        width={40}
+                        width={44}
                         height={20}
                         rx={6}
                         fill="#0d1210"
                         stroke={stroke}
-                        strokeWidth={1}
+                        strokeWidth={1.2}
                       />
                       <text
                         x={midX}
@@ -939,6 +1115,18 @@ export function BranchCanvasView({
                           }}
                         >
                           <Wrench size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          style={{ padding: '3px 6px' }}
+                          title="Desconectar o borrar rama"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDeletePanel(node);
+                          }}
+                        >
+                          <Trash2 size={12} />
                         </button>
                       </div>
                     </div>

@@ -1512,3 +1512,17 @@ SESIÓN: 06/12/2026 - MAPA DE RAMAS INTERACTIVO Y CATEGORÍAS PZ (PZ-CRAFT v1.1.
   * `npm.cmd test`: 2/2 archivos, 7/7 tests Vitest superados (`craftGraph.test.ts` 5 + `visualGraph.test.ts` 2).
   * `npm.cmd run build`: `tsc -b && vite build` limpio.
   * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).
+
+================================================================================
+SESIÓN: 06/12/2026 - BORRADO Y DESCONEXIÓN DE RAMAS EN MAPA (PZ-CRAFT v1.2.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 00:59]: "y no se pueden borrar ramas?"
+- Cambios Implementados:
+  * `src/engine/craftGraph.ts` y `src/engine/visualGraph.ts`: Añadidos `disconnectIngredientFromRecipe()`, `computeCascadeItemDeletion()` e `ingredientId` en aristas `VisualGraphEdge`.
+  * `src/components/BranchCanvasView.tsx` y `src/App.tsx`: Añadido botón de papelera en cada nodo y selección interactiva sobre cualquier cable/etiqueta de conexión en el mapa para desconectar una rama concreta (`Quitar de <Padre>` / `Quitar esta rama`), borrar solo la receta manteniendo el objeto o eliminar el nodo en cascada limpia.
+  * `src/engine/craftGraph.test.ts`: Añadido test de desconexión de ramas y borrado en cascada (`8/8` tests Vitest superados).
+- Verificación:
+  * `npm.cmd test`: 2/2 archivos, 8/8 tests Vitest superados.
+  * `npm.cmd run build`: `tsc -b && vite build` limpio.
+  * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).

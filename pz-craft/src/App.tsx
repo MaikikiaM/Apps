@@ -18,7 +18,9 @@ import { ItemDetailPanel } from './components/ItemDetailPanel';
 import { ItemEditorModal } from './components/ItemEditorModal';
 import { RecipeEditorModal } from './components/RecipeEditorModal';
 import {
+  computeCascadeItemDeletion,
   createId,
+  disconnectIngredientFromRecipe,
   getItemMap,
   getPrimaryOutput,
   getRecipesProducingItem,
@@ -423,6 +425,38 @@ export function App() {
     if (selectedRecipeId === recipeId) setSelectedRecipeId(null);
   }
 
+  async function handleDisconnectBranch(recipeId: string, ingredientId: string): Promise<void> {
+    const target = recipes.find((r) => r.id === recipeId);
+    if (!target) return;
+    const updated = disconnectIngredientFromRecipe(target, { ingredientId });
+    await handleSaveRecipe(updated);
+  }
+
+  async function handleDeleteItemCascade(itemId: string): Promise<void> {
+    const plan = computeCascadeItemDeletion(items, recipes, itemId);
+    if (isCloudMode) {
+      await Promise.all([
+        ...plan.deletedRecipeIds.map((rid) => deleteCloudRecipe(activeNotebook.id, rid)),
+        ...plan.updatedRecipes.map((rec) => saveCloudRecipe(activeNotebook.id, rec)),
+        deleteCloudItem(activeNotebook.id, itemId),
+      ]);
+    } else {
+      setLocalState((prev) => {
+        const localPlan = computeCascadeItemDeletion(prev.items, prev.recipes, itemId);
+        return {
+          ...prev,
+          meta: { ...prev.meta, updatedAt: Date.now() },
+          items: localPlan.remainingItems,
+          recipes: localPlan.remainingRecipes,
+        };
+      });
+    }
+    if (selectedItemId === itemId) setSelectedItemId(null);
+    if (selectedRecipeId && plan.deletedRecipeIds.includes(selectedRecipeId)) {
+      setSelectedRecipeId(null);
+    }
+  }
+
   async function handleImportBackup(backup: NotebookExport): Promise<void> {
     if (isCloudMode) {
       await importBackupToCloudNotebook(activeNotebook.id, backup);
@@ -560,6 +594,9 @@ export function App() {
             onEditRecipe={(r) => setRecipeModalState({ open: true, editing: r })}
             onEditItem={(it) => setItemModalState({ open: true, editing: it })}
             onInspectItem={inspectItem}
+            onDisconnectBranch={handleDisconnectBranch}
+            onDeleteRecipe={handleDeleteRecipe}
+            onDeleteItemCascade={handleDeleteItemCascade}
           />
         )}
 

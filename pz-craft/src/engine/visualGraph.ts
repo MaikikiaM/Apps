@@ -23,6 +23,7 @@ export interface VisualGraphEdge {
   fromItemId: string;
   toItemId: string;
   recipeId: string;
+  ingredientId: string;
   quantity: number;
   role: IngredientRole;
   purposeNote: string;
@@ -116,6 +117,7 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
             fromItemId: current.itemId,
             toItemId: ing.itemId,
             recipeId: active.id,
+            ingredientId: ing.id,
             quantity: ing.quantity,
             role: ing.role,
             purposeNote: ing.purposeNote,
@@ -170,6 +172,7 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
           fromItemId: id,
           toItemId: ing.itemId,
           recipeId: active.id,
+          ingredientId: ing.id,
           quantity: ing.quantity,
           role: ing.role,
           purposeNote: ing.purposeNote,

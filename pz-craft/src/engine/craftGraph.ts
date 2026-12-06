@@ -393,3 +393,93 @@ export function parseAndValidateBackup(rawJson: string): NotebookExport {
     recipes,
   };
 }
+
+/**
+ * Desconecta una rama de ingrediente concreta (por ingredientId o por childItemId)
+ * de una receta padre sin borrar el objeto hijo ni sus propias sub-recetas.
+ */
+export function disconnectIngredientFromRecipe(
+  recipe: Recipe,
+  target: { ingredientId?: string; childItemId?: string }
+): Recipe {
+  const nextIngredients = recipe.ingredients.filter((ing) => {
+    if (target.ingredientId && ing.id === target.ingredientId) return false;
+    if (target.childItemId && ing.itemId === target.childItemId) return false;
+    return true;
+  });
+
+  return {
+    ...recipe,
+    ingredients: nextIngredients.map((ing) =>
+      target.childItemId
+        ? {
+            ...ing,
+            alternativeItemIds: ing.alternativeItemIds.filter(
+              (altId) => altId !== target.childItemId
+            ),
+          }
+        : ing
+    ),
+    updatedAt: Date.now(),
+  };
+}
+
+export interface CascadeDeletionPlan {
+  deletedRecipeIds: string[];
+  updatedRecipes: Recipe[];
+  remainingItems: Item[];
+  remainingRecipes: Recipe[];
+}
+
+/**
+ * Calcula qué recetas deben borrarse (si producían este objeto como output principal)
+ * y cuáles deben actualizarse (quitando este objeto de sus inputs/subproductos) al eliminar un nodo.
+ */
+export function computeCascadeItemDeletion(
+  items: Item[],
+  recipes: Recipe[],
+  itemId: string
+): CascadeDeletionPlan {
+  const deletedRecipeIds: string[] = [];
+  const updatedRecipes: Recipe[] = [];
+  const remainingRecipes: Recipe[] = [];
+  const now = Date.now();
+
+  for (const rec of recipes) {
+    const primary = getPrimaryOutput(rec);
+    if (primary?.itemId === itemId) {
+      deletedRecipeIds.push(rec.id);
+      continue;
+    }
+
+    const hadOutputs = rec.outputs.some((o) => o.itemId === itemId);
+    const hadIngredients = rec.ingredients.some(
+      (ing) => ing.itemId === itemId || ing.alternativeItemIds.includes(itemId)
+    );
+
+    if (hadOutputs || hadIngredients) {
+      const cleaned: Recipe = {
+        ...rec,
+        outputs: rec.outputs.filter((o) => o.itemId !== itemId),
+        ingredients: rec.ingredients
+          .filter((ing) => ing.itemId !== itemId)
+          .map((ing) => ({
+            ...ing,
+            alternativeItemIds: ing.alternativeItemIds.filter((alt) => alt !== itemId),
+          })),
+        updatedAt: now,
+      };
+      updatedRecipes.push(cleaned);
+      remainingRecipes.push(cleaned);
+    } else {
+      remainingRecipes.push(rec);
+    }
+  }
+
+  return {
+    deletedRecipeIds,
+    updatedRecipes,
+    remainingItems: items.filter((i) => i.id !== itemId),
+    remainingRecipes,
+  };
+}
