@@ -14,11 +14,12 @@ Monorrepo de aplicaciones autónomas para Android y Web, orientadas al rendimien
 - `registro.txt`: Historial técnico unificado de las aplicaciones del monorrepo.
 
 ## 3. Estado de Compilación y Builds
-- `pz-craft`: v1.7.0 verificada (`npm test`: 16/16 tests Vitest en 5 archivos, `npm run build` `tsc -b && vite build` PWA limpio, desplegada en `https://project-zomboid-7812f.web.app`).
+- `pz-craft`: v1.6.1 verificada (`npm test`: 16/16 tests Vitest en 5 archivos, `npm run build` `tsc -b && vite build` PWA limpio, desplegada en `https://project-zomboid-7812f.web.app`).
 - `spotilocal`: v1.8.7 empaquetada (`SpotiLocal_v1.8.7.apk` / `SpotiLocal.apk`, versionCode 29) y sincronizada desde `Proyectos IA varios\SpotiLocal` (`tests/spotilocal.test.mjs` + tests JUnit4 Android).
 - `entrena-offline`: v2.2 verificada (`npm test`: 25/25 tests Vitest en 4 archivos, `npm run build` Vite PWA, `EntrenaOffline_v2.2.apk` / `EntrenaOffline.apk` versionCode 13 firmado v2/v3).
 - `tabla-periodica`: Web app pura estática sin dependencias externas.
 
-## 4. Tareas Prioritarias
+## 4. Tareas Prioritarias y Reglas de Versionado (`pz-craft`)
+- **Regla estricta de versionado (`pz-craft`):** Incrementar siempre la centésima (`1.6.0 -> 1.6.1 -> ... -> 1.6.9`) hasta llenar el ciclo `0..9` antes de pasar a la siguiente décima (`1.7.0`). El historial en app (`src/constants/changelog.ts`) solo se actualiza en saltos `x.x.0`.
 - [x] Configurar proyecto Firebase Spark (`.env.local`) y desplegar `pz-craft/` en `https://project-zomboid-7812f.web.app` para uso Coop 24/7.
 - [ ] Mantener sincronización del monorrepo con GitHub `Apps`.

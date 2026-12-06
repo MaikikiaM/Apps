@@ -1,19 +1,15 @@
 export interface ChangelogEntry {
-  /** Solo versiones mayores o de décima (estructura X.Y.0). Nunca centésimas (X.Y.n con n > 0). */
+  /**
+   * Solo versiones mayores o de décima (estructura X.Y.0). Nunca centésimas (X.Y.n con n > 0).
+   * Regla estricta de avance: las centésimas suben 0..9 (1.6.0 -> 1.6.1 -> ... -> 1.6.9)
+   * antes de pasar a la siguiente décima (1.7.0).
+   */
   version: `${number}.${number}.0`;
   title: string;
   changes: string[];
 }
 
 export const APP_CHANGELOG: ChangelogEntry[] = [
-  {
-    version: '1.7.0',
-    title: 'Cuadro completo de habilidades estilo Project Zomboid',
-    changes: [
-      'Todas las habilidades de Project Zomboid (Build 41/42) organizadas en sus 6 categorías (Pasivas, Agilidad, Combate, Artesanía, Armas de fuego y Supervivencia).',
-      'Interfaz fiel estilo PZ con barra de 10 casillas doradas y flechas ▼ / ▲ en cada habilidad para subir o bajar niveles fácilmente.',
-    ],
-  },
   {
     version: '1.6.0',
     title: 'Objetivos, Stock en Base, Libros de Habilidades y Supervivientes Coop',

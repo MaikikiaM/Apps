@@ -1648,3 +1648,17 @@ SESIÓN: 06/12/2026 - CUADRO COMPLETO DE HABILIDADES ESTILO PROJECT ZOMBOID (PZ-
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - RECTIFICACIÓN DE VERSIÓN A v1.6.1 Y REGLA DE CICLO 0..9
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:03]: "No lo lances como 1.7 sino como 1.6.1
+No quiero que pases al 7 hasta que la x del1.6.x se llene. Que no se repita este error. Recula al 1.6.1"
+- Cambios Implementados:
+  * `pz-craft/package.json`: Revertida versión a `1.6.1`.
+  * `pz-craft/src/constants/changelog.ts`: Eliminada la entrada `1.7.0` (el historial en app solo registra saltos `x.x.0` cuando se llene `1.6.0..1.6.9`).
+  * `docs/ia/ESTADO.md`: Documentada la regla estricta de avance por centésimas (`0..9` antes de pasar a la siguiente décima) y actualizado estado a `v1.6.1`.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app` mostrando `v1.6.1`.
