@@ -5,6 +5,7 @@ export interface PzSkillDef {
   key: string;
   name: string;
   esName: string;
+  aliases?: string[];
 }
 
 export interface PzSkillCategory {
@@ -13,76 +14,110 @@ export interface PzSkillCategory {
   skills: PzSkillDef[];
 }
 
+/**
+ * Catálogo oficial de Project Zomboid (Build 42, idioma inglés) extraído de PerkFactory + IG_UI.json.
+ * Dentro de cada categoría las habilidades se ordenan alfabéticamente A-Z tal como en ISCharacterInfo.lua.
+ */
 export const PZ_SKILL_CATEGORIES: PzSkillCategory[] = [
   {
-    id: 'passive',
-    label: 'Pasivas (Passive)',
+    id: 'physical',
+    label: 'Physical',
     skills: [
       { key: 'fitness', name: 'Fitness', esName: 'Estado físico' },
+      { key: 'lightfooted', name: 'Lightfooted', esName: 'Pies ligeros' },
+      { key: 'nimble', name: 'Nimble', esName: 'Destreza' },
+      { key: 'sprinting', name: 'Running', esName: 'Carrera', aliases: ['Sprinting'] },
+      { key: 'sneaking', name: 'Sneaking', esName: 'Sigilo' },
       { key: 'strength', name: 'Strength', esName: 'Fuerza' },
     ],
   },
   {
-    id: 'agility',
-    label: 'Agilidad (Agility)',
-    skills: [
-      { key: 'sprinting', name: 'Sprinting', esName: 'Carrera' },
-      { key: 'lightfooted', name: 'Lightfooted', esName: 'Pies ligeros' },
-      { key: 'nimble', name: 'Nimble', esName: 'Destreza' },
-      { key: 'sneaking', name: 'Sneaking', esName: 'Sigilo' },
-    ],
-  },
-  {
-    id: 'combat',
-    label: 'Combate (Combat)',
+    id: 'combat_melee',
+    label: 'Combat - Melee',
     skills: [
       { key: 'axe', name: 'Axe', esName: 'Hacha' },
-      { key: 'long_blunt', name: 'Long Blunt', esName: 'Contundente larga' },
-      { key: 'short_blunt', name: 'Short Blunt', esName: 'Contundente corta' },
-      { key: 'long_blade', name: 'Long Blade', esName: 'Hoja larga' },
-      { key: 'short_blade', name: 'Short Blade', esName: 'Hoja corta' },
-      { key: 'spear', name: 'Spear', esName: 'Lanza' },
+      {
+        key: 'long_blade',
+        name: 'Long Blade',
+        esName: 'Arma de hoja larga',
+        aliases: ['Hoja larga'],
+      },
+      {
+        key: 'long_blunt',
+        name: 'Long Blunt',
+        esName: 'Arma larga contundente',
+        aliases: ['Contundente larga'],
+      },
       { key: 'maintenance', name: 'Maintenance', esName: 'Mantenimiento' },
+      {
+        key: 'short_blade',
+        name: 'Short Blade',
+        esName: 'Arma de hoja corta',
+        aliases: ['Hoja corta'],
+      },
+      {
+        key: 'short_blunt',
+        name: 'Short Blunt',
+        esName: 'Arma corta contundente',
+        aliases: ['Contundente corta'],
+      },
+      { key: 'spear', name: 'Spear', esName: 'Lanza' },
     ],
   },
   {
-    id: 'crafting',
-    label: 'Artesanía (Crafting)',
-    skills: [
-      { key: 'carpentry', name: 'Carpentry', esName: 'Carpintería' },
-      { key: 'cooking', name: 'Cooking', esName: 'Cocina' },
-      { key: 'farming', name: 'Agriculture', esName: 'Agricultura' },
-      { key: 'first_aid', name: 'First Aid', esName: 'Primeros auxilios' },
-      { key: 'electrical', name: 'Electrical', esName: 'Electricidad' },
-      { key: 'metalworking', name: 'Metalworking', esName: 'Metalistería / Soldadura' },
-      { key: 'mechanics', name: 'Mechanics', esName: 'Mecánica' },
-      { key: 'tailoring', name: 'Tailoring', esName: 'Sastrería' },
-      { key: 'blacksmithing', name: 'Blacksmithing', esName: 'Herrería' },
-      { key: 'butchering', name: 'Butchering', esName: 'Carnicería' },
-      { key: 'carving', name: 'Carving', esName: 'Tallado' },
-      { key: 'glassmaking', name: 'Glassmaking', esName: 'Vidriería' },
-      { key: 'knapping', name: 'Knapping', esName: 'Talla en piedra' },
-      { key: 'masonry', name: 'Masonry', esName: 'Albañilería' },
-      { key: 'pottery', name: 'Pottery', esName: 'Alfarería' },
-    ],
-  },
-  {
-    id: 'firearm',
-    label: 'Armas de fuego (Firearm)',
+    id: 'combat_firearms',
+    label: 'Combat - Firearms',
     skills: [
       { key: 'aiming', name: 'Aiming', esName: 'Puntería' },
       { key: 'reloading', name: 'Reloading', esName: 'Recarga' },
     ],
   },
   {
-    id: 'survivalist',
-    label: 'Supervivencia (Survivalist)',
+    id: 'crafting',
+    label: 'Crafting',
     skills: [
+      { key: 'blacksmithing', name: 'Blacksmithing', esName: 'Herrería' },
+      { key: 'carpentry', name: 'Carpentry', esName: 'Carpintería' },
+      { key: 'carving', name: 'Carving', esName: 'Tallar', aliases: ['Tallado'] },
+      { key: 'cooking', name: 'Cooking', esName: 'Cocina' },
+      { key: 'electrical', name: 'Electrical', esName: 'Electrónica', aliases: ['Electricidad'] },
+      { key: 'glassmaking', name: 'Glassmaking', esName: 'Cristalería', aliases: ['Vidriería'] },
+      { key: 'knapping', name: 'Knapping', esName: 'Labrar piedra', aliases: ['Talla en piedra'] },
+      { key: 'masonry', name: 'Masonry', esName: 'Albañilería' },
+      { key: 'mechanics', name: 'Mechanics', esName: 'Mecánica' },
+      { key: 'pottery', name: 'Pottery', esName: 'Alfarería' },
+      { key: 'tailoring', name: 'Tailoring', esName: 'Sastrería' },
+      {
+        key: 'metalworking',
+        name: 'Welding',
+        esName: 'Metalistería',
+        aliases: ['Metalworking', 'Metalistería / Soldadura'],
+      },
+    ],
+  },
+  {
+    id: 'farming',
+    label: 'Farming',
+    skills: [
+      { key: 'farming', name: 'Agriculture', esName: 'Agricultura', aliases: ['Farming'] },
+      {
+        key: 'animal_care',
+        name: 'Animal Care',
+        esName: 'Cuidado de animales',
+        aliases: ['Cuidado animal', 'Husbandry'],
+      },
+      { key: 'butchering', name: 'Butchering', esName: 'Carnicería' },
+    ],
+  },
+  {
+    id: 'survival',
+    label: 'Survival',
+    skills: [
+      { key: 'first_aid', name: 'First Aid', esName: 'Primeros auxilios' },
       { key: 'fishing', name: 'Fishing', esName: 'Pesca' },
-      { key: 'trapping', name: 'Trapping', esName: 'Trampas' },
       { key: 'foraging', name: 'Foraging', esName: 'Rebuscar' },
       { key: 'tracking', name: 'Tracking', esName: 'Rastreo' },
-      { key: 'animal_care', name: 'Animal Care', esName: 'Cuidado animal' },
+      { key: 'trapping', name: 'Trapping', esName: 'Trampas' },
     ],
   },
 ];
@@ -93,10 +128,14 @@ export const ALL_PZ_SKILL_NAMES = PZ_SKILL_CATEGORIES.flatMap((c) =>
 
 function matchesSkillDef(skill: CharacterSkill, def: PzSkillDef): boolean {
   const n = normalizeName(skill.name);
-  return (
-    skill.id === `pz_${def.key}` ||
-    n === normalizeName(def.name) ||
-    n === normalizeName(def.esName)
+  if (skill.id === `pz_${def.key}`) return true;
+  if (n === normalizeName(def.name) || n === normalizeName(def.esName)) return true;
+  return Boolean(def.aliases?.some((alias) => normalizeName(alias) === n));
+}
+
+export function isStandardPzSkill(skill: CharacterSkill): boolean {
+  return PZ_SKILL_CATEGORIES.some((cat) =>
+    cat.skills.some((def) => matchesSkillDef(skill, def))
   );
 }
 

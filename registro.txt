@@ -1685,3 +1685,17 @@ SESIÓN: 06/12/2026 - EQUILIBRADO DE COLUMNAS HABILIDADES (SUPERVIVENCIA A LA IZ
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - CATÁLOGO OFICIAL B42 INGLÉS EN HABILIDADES DE PROJECT ZOMBOID (v1.6.4)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:08]: "Btw, tenemos el juego en ingles y muchas cosas no son como las has puesto. Sprinting por ejemplo que te refieres a running? Informate bien anda"
+- Cambios Implementados:
+  * Verificados los archivos oficiales de Project Zomboid Build 42 instalados en disco (`PerkFactory.class` en `projectzomboid.jar`, `ISCharacterInfo.lua` y `media/lua/shared/Translate/EN/IG_UI.json`).
+  * `pz-craft/src/constants/pzSkills.ts`: Reestructurado `PZ_SKILL_CATEGORIES` exactamente como Build 42 EN (`Physical`, `Combat - Melee`, `Combat - Firearms`, `Crafting`, `Farming`, `Survival`, con sus 35 habilidades ordenadas alfabéticamente A-Z por categoría): corregido `Sprinting` -> `Running`, `Metalworking` -> `Welding`, `Survivalist` -> `Survival`, fusionadas Pasivas+Agilidad en `Physical`, añadida categoría `Farming` (`Agriculture`, `Animal Care`, `Butchering`) y movido `First Aid` a `Survival`. Mantenidos `aliases` retrocompatibles para migrar habilidades ya guardadas sin pérdida ni duplicados.
+  * `pz-craft/src/components/SurvivorsView.tsx`: Mostrados solo los nombres oficiales en inglés sin paréntesis en español redundantes, usando el helper compartido `isStandardPzSkill` y columnas equilibradas (`physical`/`combat_melee`/`survival` 18 izq vs `combat_firearms`/`crafting`/`farming` 17 der).
+  * `pz-craft/src/constants/pzSkills.test.ts` y `pz-craft/package.json` (`1.6.4`): Añadido test de migración de alias (`Sprinting -> Running`, `Metalworking -> Welding`) y verificación exacta de las 6 categorías B42 y 35 habilidades EN.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 17/17 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.

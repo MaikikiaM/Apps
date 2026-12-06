@@ -11,15 +11,14 @@ import {
   Users,
 } from 'lucide-react';
 import {
-  ALL_PZ_SKILL_NAMES,
   getSkillLevelFromList,
+  isStandardPzSkill,
   PZ_SKILL_CATEGORIES,
   setSkillLevelInList,
   upsertCustomSkillInList,
   type PzSkillDef,
 } from '../constants/pzSkills';
-import { markSurvivorAsDead, normalizeName } from '../engine/craftGraph';
-import { createId } from '../engine/craftGraph';
+import { createId, markSurvivorAsDead } from '../engine/craftGraph';
 import type { NotebookMeta, SkillBook, SurvivorCharacter } from '../types/models';
 
 interface SurvivorsViewProps {
@@ -110,13 +109,7 @@ export function SurvivorsView({
   // Custom skills present on current alive character that aren't in standard PZ catalog
   const customSkills = useMemo(() => {
     if (!currentAlive) return [];
-    const standardNames = new Set(ALL_PZ_SKILL_NAMES.map((n) => normalizeName(n)));
-    const standardEs = new Set(
-      PZ_SKILL_CATEGORIES.flatMap((c) => c.skills.map((s) => normalizeName(s.esName)))
-    );
-    return currentAlive.skills.filter(
-      (s) => !standardNames.has(normalizeName(s.name)) && !standardEs.has(normalizeName(s.name))
-    );
+    return currentAlive.skills.filter((s) => !isStandardPzSkill(s));
   }, [currentAlive]);
 
   async function handleCreateCharacter(e: FormEvent) {
@@ -402,11 +395,11 @@ export function SurvivorsView({
               )}
             </div>
 
-            {/* Cuadro completo de habilidades estilo Project Zomboid (2 columnas equilibradas) */}
+            {/* Cuadro completo de habilidades oficial Project Zomboid Build 42 EN (2 columnas equilibradas: 18 izq vs 17 der) */}
             <div className="pz-skills-grid">
               {[
-                ['passive', 'agility', 'combat', 'survivalist'],
-                ['crafting', 'firearm'],
+                ['physical', 'combat_melee', 'survival'],
+                ['combat_firearms', 'crafting', 'farming'],
               ].map((colIds, colIdx) => (
                 <div key={colIdx} className="pz-skills-col">
                   {colIds
@@ -420,12 +413,8 @@ export function SurvivorsView({
                             const level = getSkillLevelFromList(currentAlive.skills, skillDef);
                             return (
                               <div key={skillDef.key} className="pz-skill-row">
-                                <div
-                                  className="pz-skill-label"
-                                  title={`${skillDef.name} (${skillDef.esName})`}
-                                >
+                                <div className="pz-skill-label" title={skillDef.name}>
                                   <span>{skillDef.name}</span>
-                                  <small>({skillDef.esName})</small>
                                 </div>
 
                                 <div className="pz-skill-controls">
