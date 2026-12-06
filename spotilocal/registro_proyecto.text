@@ -542,3 +542,23 @@ SESIÓN: 13/11/2026 - V1.8.7 AUDITORÍA ESCÉPTICA INTEGRAL, TRANSACCIONES ATÓM
   * `gradlew.bat :app:testDebugUnitTest`: 8/8 pruebas JUnit4 pasadas (7 en `NativePersistenceAndStatsTest` + 1 en `ExampleUnitTest`).
   * Verificación HTTP en vivo contra `server.js` (`/`, `/api/version` -> 1.8.7, `/api/songs` -> 12 pistas, y streaming `Range` 206 `audio/mpeg`) y paridad SHA-256 del 100% entre raíz, `apk-build/www`, `assets/public` y el interior de `SpotiLocal_v1.8.7.apk`.
 ================================================================================
+
+================================================================================
+SESIÓN: 06/12/2026 - V1.8.8 SUBIDA BIDIRECCIONAL MÓVIL↔PC Y LETRAS .LRC COMPATIBLES CON RECORTE
+================================================================================
+- Versión: v1.8.8 (Build #80, versionCode 30)
+- Artefacto publicado: SpotiLocal_v1.8.8.apk (7,541,012 bytes, SHA-256 C809AC2237D94C5A2E45AF13A813BB473ED46D6C283FD2567B65BA5E49862D31, espejado a SpotiLocal.apk y versions/SpotiLocal_v1.8.8_bidirectional_upload_trim_lyrics.apk)
+- Cambios y Soluciones Aplicadas:
+  1. Subida Bidireccional Móvil ↔ Servidor Central PC (`server.js`, `app.js`, `index.html`):
+     * `server.js`: Añadido `POST /api/songs/upload` (alias `/api/upload-song`) en streaming con protección contra traversal, saneamiento de nombre, deduplicación por tamaño + SHA-256 contra `songs/`, desambiguación `(2)` en colisiones reales y persistencia de `songs-metadata.json` (`title`, `artist`, `album`, `trimStart`, `trimEnd`, `trimEnabled`, `gainDb`, `rawDuration`).
+     * `server.js`: Añadidos `POST /api/lyrics/upload` y `GET /api/lyrics?file=...`, más detección automática de archivos `.lrc` sidecar (`lrcUrl`, `lrcUpdatedAt`) y `meta` dentro de `GET /api/songs`.
+     * `app.js` / `index.html`: Añadidos `window.uploadLocalSongsToServer()`, subida individual `#btn-edit-upload-to-server`, contador de pendientes `#server-sync-status-lbl`, opción automática `#toggle-auto-upload-pc` y `syncSidecarLyricsFromApi()`, vinculando `audioUrl`/`serverFileName` sin duplicar canciones ni perder estadísticas al re-sincronizar.
+  2. Letras `.LRC` Compatibles con Recortar y Mejoras del Reproductor (`app.js`, `index.html`, `styles.css`, `sw.js`):
+     * Corregido parser de milisegundos `.lrc` de 3 dígitos (`Number("0." + frac)`), soporte multi-timestamp, etiqueta `[offset:ms]` y fallback de texto plano (`parseLrcText`).
+     * Corregido seek al pulsar líneas en ExoPlayer nativo (`absSec - clipStartSec`), seek HTML5 con recorte (`getProgressDurationMs` / `seekToPosition`), reinicio en `trimStart` en modo Repetir Uno (`ended`), y doble desplazamiento en `btnSaveTrim`.
+     * Añadidos `shiftLrcTimestamps()`, barra `#lyrics-sync-bar` (`-1s`, `-0.5s`, `+0.5s`, `+1s`, `+ Recorte`, `- Recorte`, `Enviar .LRC al PC`), sombreado visual `.trimmed-out` para líneas fuera del recorte, modal `#lyrics-editor-modal` (pegar/editar/borrar/sumar recorte) y exportación `.lrc` adaptada al recorte, más caché `sw.js` `v167`.
+- Pruebas Automatizadas Ejecutadas:
+  * `node --test spotilocal/tests/spotilocal.test.mjs`: 23/23 pruebas pasadas (4 `MusicDB` + 19 `app.js`/`server.js`).
+  * `gradlew.bat :app:testDebugUnitTest --no-daemon`: 8/8 pruebas JUnit4 pasadas (7 en `NativePersistenceAndStatsTest` + 1 en `ExampleUnitTest`).
+  * Paridad SHA-256 del 100% verificada entre raíz, `apk-build/www`, `assets/public` y el interior de `SpotiLocal_v1.8.8.apk`.
+================================================================================

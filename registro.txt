@@ -1714,3 +1714,22 @@ SESIÓN: 06/12/2026 - MAPA DE RAMAS EN RED COMPLETA SIN SELECCIÓN INICIAL Y PAN
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 17/17 tests Vitest superados.
   * `npm.cmd run build` (`tsc -b && vite build`) y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - SUBIDA BIDIRECCIONAL MÓVIL↔PC Y LETRAS .LRC COMPATIBLES CON RECORTE (SPOTILOCAL v1.8.8)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:19]: "Informate de la app de spotify completamente. Vamos a aplicar unos cambios despues de tanto tiempo"
+  * [06/12/2026 14:21]: "Lo primero, cómo puedo agregar letras para las canciones?"
+  * [06/12/2026 14:23]: "Me gustaria que se pudieran cargar desde el movil las canciones al servidor central de la misma forma que desde el servidor central se pueden mandar al dispositivo. Esto permitiria crear las letras nosotros pensadas para los archivos especificos. Ademas, debe ser compatible con la funcion rect¡ortar (si recorto al inicio, toda la letra quedaria desfasada por lo que es necesario que se tenga en cuenta eso y se modifique el archivo de letra o lo que sea para que no se desfase) /goal "
+- Cambios Implementados:
+  * `spotilocal/server.js`: Añadida subida streaming `POST /api/songs/upload` (`/api/upload-song`) con saneamiento de ruta, deduplicación SHA-256 contra `songs/`, desambiguación en colisiones reales y registro en `songs-metadata.json` (`title`, `artist`, `album`, `trimStart`, `trimEnd`, `trimEnabled`, `gainDb`, `rawDuration`); añadidos `POST /api/lyrics/upload`, `GET /api/lyrics?file=...` y detección de `.lrc` sidecar (`lrcUrl`, `lrcUpdatedAt`) y `meta` en `GET /api/songs`.
+  * `spotilocal/app.js`, `spotilocal/index.html`, `spotilocal/styles.css`, `spotilocal/sw.js` (`v167`):
+    - Implementada subida desde móvil al servidor PC (`window.uploadLocalSongsToServer()`, subida individual en modal de edición `#btn-edit-upload-to-server`, indicador `#server-sync-status-lbl`, toggle `#toggle-auto-upload-pc` y descarga automática de `.lrc` desde el servidor en `syncSidecarLyricsFromApi()`), preservando ID, estadísticas, favoritos y recortes sin duplicados al re-sincronizar.
+    - Reescrito parser y motor de letras (`parseLrcText`, `shiftLrcTimestamps`, `parseAndRenderLyrics`, `syncLyricsWithTime`) con soporte de milisegundos de 2/3 dígitos, múltiples timestamps por línea, `[offset:ms]` y texto plano; compensación exacta de recorte (`absSec` + click-to-seek clip-relativo `absSec - clipStartSec` en ExoPlayer + `getProgressDurationMs`/`seekToPosition` y `Repeat-One` en HTML5 + fijado de doble seek en `btnSaveTrim`); barra `#lyrics-sync-bar` (`-1s`, `-0.5s`, `+0.5s`, `+1s`, `+ Recorte`, `- Recorte`, `Enviar .LRC al PC`), sombreado `.trimmed-out`, modal `#lyrics-editor-modal` y exportación `.lrc` adaptada al recorte.
+  * `spotilocal/tests/spotilocal.test.mjs`: Añadidas 3 pruebas integrales de servidor (`POST /api/songs/upload`, deduplicación SHA-256, `POST /api/lyrics/upload`, `GET /api/lyrics`), subida móvil→PC sin duplicados ni pérdida de stats y compatibilidad `.lrc` + recorte.
+  * Empaquetada versión `v1.8.8` (`versionCode 30`, `SpotiLocal_v1.8.8.apk` / `SpotiLocal.apk`, 7.541.012 bytes).
+- Verificación:
+  * `node --test spotilocal/tests/spotilocal.test.mjs`: 23/23 pruebas superadas (3 suites, 0 fallos).
+  * `./gradlew.bat :app:testDebugUnitTest --no-daemon`: 8/8 pruebas JUnit4 superadas (7 en `NativePersistenceAndStatsTest`, 1 en `ExampleUnitTest`).
+  * Paridad SHA-256 verificada al 100% entre raíz, `apk-build/www`, `assets/public` y dentro de `SpotiLocal_v1.8.8.apk`.

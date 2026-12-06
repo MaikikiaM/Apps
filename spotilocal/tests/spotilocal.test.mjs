@@ -1,9 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { createSpotiLocalServer } = require("../server.js");
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -215,6 +220,11 @@ function makeFakeElement(tagName = "div", id = "") {
   const el = {
     tagName: tagName.toUpperCase(),
     id,
+    get className() { return Array.from(classes).join(" "); },
+    set className(val) {
+      classes.clear();
+      String(val || "").split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
+    },
     value: "",
     textContent: "",
     innerHTML: "",
@@ -267,8 +277,20 @@ function makeFakeElement(tagName = "div", id = "") {
         await fn({ target: el, preventDefault: () => {}, stopPropagation: () => {}, ...evt });
       }
     },
-    querySelector: () => makeFakeElement("div"),
-    querySelectorAll: () => [],
+    querySelector: (sel) => {
+      if (typeof sel === "string" && sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        return el.children.find(c => c && c.classList && c.classList.contains(cls)) || makeFakeElement("div");
+      }
+      return makeFakeElement("div");
+    },
+    querySelectorAll: (sel) => {
+      if (typeof sel === "string" && sel.startsWith(".")) {
+        const cls = sel.slice(1);
+        return el.children.filter(c => c && c.classList && c.classList.contains(cls));
+      }
+      return [];
+    },
     appendChild: (c) => { el.children.push(c); return c; },
     insertBefore: (c) => { el.children.unshift(c); return c; },
     removeChild: () => {},
@@ -541,6 +563,10 @@ async function createAppHarness({
     get editingSongId() { return editingSongId; },
     set editingSongId(v) { editingSongId = v; },
     get _unappliedNativeStats() { return _unappliedNativeStats; },
+    get usingNativePlayback() { return usingNativePlayback; },
+    set usingNativePlayback(v) { usingNativePlayback = v; },
+    get currentLyrics() { return currentLyrics; },
+    get currentRawLyricsText() { return currentRawLyricsText; },
     audioElement,
     toggleLikeSong,
     toggleRepeat,
@@ -574,6 +600,19 @@ async function createAppHarness({
     rebindQueueToLiveSongs,
     getDeletedSongIds,
     saveCachedSongs,
+    deriveUploadFilename,
+    getPendingServerUploadSongs,
+    uploadSongToServer,
+    uploadLyricsToServer,
+    syncSidecarLyricsFromApi,
+    parseLrcText,
+    shiftLrcTimestamps,
+    parseAndRenderLyrics,
+    syncLyricsWithTime,
+    seekToPosition,
+    getProgressDurationMs,
+    loadLyricsForSong,
+    applyLyricShiftDelta,
   };
 `;
   const instrumentedApp = APP_JS.slice(0, idx) + hookCode + APP_JS.slice(idx)
@@ -1678,6 +1717,311 @@ describe("SpotiLocal stats isolation, sanitization, logs & durable recovery (app
       assert.equal(clearedNativeAudioCount, 1);
       assert.ok(fakeIDB.deleteDatabaseCalls >= 1);
       assert.equal(savedBackups[savedBackups.length - 1].explicitlyCleared, true);
+    } finally {
+      h.dispose();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Bidirectional Mobile <-> Server Sync & Trim-Aware Lyrics Tests
+// ---------------------------------------------------------------------------
+describe("SpotiLocal bidirectional server upload & trim-compatible lyrics", () => {
+  it("server.js handles audio upload, SHA-256 deduplication, metadata persistence, and sidecar .lrc upload/download", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "spotilocal-srv-"));
+    const songsDir = path.join(tmpRoot, "songs");
+    const lyricsDir = path.join(tmpRoot, "lyrics");
+    const metadataFile = path.join(tmpRoot, "songs-metadata.json");
+    const srv = createSpotiLocalServer({ rootDir: tmpRoot, songsDir, lyricsDir, metadataFile });
+
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const port = srv.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const audioBytes = Buffer.from("ID3\x03\x00\x00\x00\x00\x00\x00FAKE_MP3_STREAM_PAYLOAD_1234567890");
+      const up1 = await fetch(`${baseUrl}/api/songs/upload`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "X-File-Name": encodeURIComponent("../../evil/Mi Tema.mp3"),
+          "X-Song-Title": encodeURIComponent("Mi Tema"),
+          "X-Song-Artist": encodeURIComponent("Mi Artista"),
+          "X-Song-Album": encodeURIComponent("Mi Album"),
+          "X-Trim-Start": "12.5",
+          "X-Trim-End": "180.0",
+          "X-Trim-Enabled": "1",
+          "X-Gain-Db": "3.5"
+        },
+        body: audioBytes
+      });
+      assert.equal(up1.status, 200);
+      const j1 = await up1.json();
+      assert.equal(j1.ok, true);
+      assert.equal(j1.alreadyExists, false);
+      assert.equal(j1.name, "Mi Tema.mp3");
+      assert.equal(fs.existsSync(path.join(songsDir, "Mi Tema.mp3")), true);
+      assert.equal(fs.existsSync(path.join(tmpRoot, "Mi Tema.mp3")), false);
+
+      // Identical binary upload deduplicates via SHA-256 without creating duplicate files
+      const upDup = await fetch(`${baseUrl}/api/songs/upload`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "X-File-Name": encodeURIComponent("Otro Nombre.mp3"),
+          "X-Song-Title": encodeURIComponent("Otro Nombre")
+        },
+        body: audioBytes
+      });
+      const jDup = await upDup.json();
+      assert.equal(jDup.ok, true);
+      assert.equal(jDup.alreadyExists, true);
+      assert.equal(jDup.name, "Mi Tema.mp3");
+
+      // Different content with same filename disambiguates cleanly instead of clobbering
+      const otherBytes = Buffer.from("DIFFERENT_AUDIO_BYTES_987654321");
+      const up2 = await fetch(`${baseUrl}/api/songs/upload`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "audio/mpeg",
+          "X-File-Name": encodeURIComponent("Mi Tema.mp3"),
+          "X-Song-Title": encodeURIComponent("Mi Tema")
+        },
+        body: otherBytes
+      });
+      const j2 = await up2.json();
+      assert.equal(j2.ok, true);
+      assert.equal(j2.alreadyExists, false);
+      assert.equal(j2.name, "Mi Tema (2).mp3");
+
+      // Upload sidecar .lrc lyrics for Mi Tema.mp3
+      const lrcText = "[00:15.00] Primera frase despues del recorte\n[00:22.50] Segunda frase";
+      const upLrc = await fetch(`${baseUrl}/api/lyrics/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ songFileName: "Mi Tema.mp3", lrcContent: lrcText })
+      });
+      const jLrc = await upLrc.json();
+      assert.equal(jLrc.ok, true);
+      assert.equal(jLrc.name, "Mi Tema.lrc");
+
+      // GET /api/songs returns both audio files + meta + sidecar lrcUrl
+      const listRes = await fetch(`${baseUrl}/api/songs`);
+      const list = await listRes.json();
+      const miTema = list.find(x => x.name === "Mi Tema.mp3");
+      assert.ok(miTema);
+      assert.equal(miTema.meta.trimStart, 12.5);
+      assert.equal(miTema.meta.gainDb, 3.5);
+      assert.ok(miTema.lrcUrl);
+
+      const lrcRes = await fetch(`${baseUrl}${miTema.lrcUrl}`);
+      assert.equal(lrcRes.status, 200);
+      assert.equal(await lrcRes.text(), lrcText);
+
+      // Path traversal attempt on static files is rejected
+      const traversalRes = await fetch(`${baseUrl}/../package.json`);
+      assert.ok(traversalRes.status === 403 || traversalRes.status === 404);
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("uploads mobile-only songs + lyrics to live server without duplicating or losing stats on re-sync", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "spotilocal-e2e-"));
+    const songsDir = path.join(tmpRoot, "songs");
+    const srv = createSpotiLocalServer({ rootDir: tmpRoot, songsDir });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const port = srv.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const fakeIDB = createFakeIndexedDB({ jitterMaxMs: 1 });
+    const fakeLS = createFakeLocalStorage();
+    fakeLS.setItem("spotilocal_custom_ip", `127.0.0.1`);
+
+    // Route app fetch calls to our ephemeral test server port
+    let serverClosed = false;
+    const routedFetch = (url, init) => {
+      if (serverClosed) {
+        return Promise.resolve({ ok: false, status: 404, json: async () => ({}), text: async () => "", blob: async () => new Blob([]) });
+      }
+      const s = String(url || "");
+      const rewritten = s.startsWith("/")
+        ? `${baseUrl}${s}`
+        : s.replace(/^http:\/\/127\.0\.0\.1:3000/, baseUrl).replace(/^http:\/\/192\.168\.\d+\.\d+:3000/, baseUrl);
+      return fetch(rewritten, init);
+    };
+
+    const h = await createAppHarness({
+      fakeIDB,
+      localStorage: fakeLS,
+      fetchImpl: routedFetch,
+      nativePlayer: undefined
+    });
+
+    try {
+      // Seed mobile-only song with stats, trim, and lyrics (added 1h ago, consistent with 1450s listened)
+      const blob = new Blob([new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3, 4, 5])], { type: "audio/mpeg" });
+      const mobileSong = {
+        id: "song_mobile_unique_1",
+        title: "Cancion Movil",
+        artist: "Artista Propio",
+        album: "En Vivo",
+        originalFileName: "Cancion Movil - Artista Propio.mp3",
+        audioBlob: blob,
+        hasAudioBlob: true,
+        isLiked: true,
+        playCount: 9,
+        totalTimeListened: 1450,
+        trimStart: 10,
+        trimEnd: 120,
+        trimEnabled: true,
+        statsIsolated: true,
+        dateAdded: Date.now() - 3600 * 1000
+      };
+      await h.musicDB.saveSong(mobileSong, { forceExactStats: true });
+      h.api.recordSongLedgerMonotonic(mobileSong, 0, 0, true);
+      await h.musicDB.saveLyrics(mobileSong.id, "[00:15.00] Verso uno");
+      h.api.songs = [mobileSong];
+      h.api.currentQueue = [mobileSong];
+
+      const pending = h.api.getPendingServerUploadSongs(h.api.songs, []);
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0].id, mobileSong.id);
+
+      const uploadSummary = await h.ctx.window.uploadLocalSongsToServer({ onlyPending: true });
+      assert.equal(uploadSummary.ok, true);
+      assert.equal(uploadSummary.uploaded, 1);
+      assert.equal(fs.existsSync(path.join(songsDir, "Cancion Movil - Artista Propio.mp3")), true);
+      assert.equal(fs.existsSync(path.join(songsDir, "Cancion Movil - Artista Propio.lrc")), true);
+      assert.equal(mobileSong.serverFileName, "Cancion Movil - Artista Propio.mp3");
+
+      // Re-syncing from /api/songs must NOT create a duplicate folder_* song and MUST preserve stats + like + trim!
+      await h.api.loadSongsFromDB();
+      const matching = h.api.songs.filter(s => s.title === "Cancion Movil");
+      assert.equal(matching.length, 1);
+      assert.equal(matching[0].id, "song_mobile_unique_1");
+      assert.equal(matching[0].playCount, 9);
+      assert.equal(matching[0].totalTimeListened, 1450);
+      assert.equal(matching[0].isLiked, true);
+      assert.equal(matching[0].trimStart, 10);
+
+      // Put a server-side .lrc for a second song that has NO local lyrics -> auto-synced on loadSongsFromDB!
+      const secondAudio = Buffer.from("SECOND_SERVER_TRACK_BYTES");
+      fs.writeFileSync(path.join(songsDir, "Solo PC - Banda.mp3"), secondAudio);
+      fs.writeFileSync(path.join(songsDir, "Solo PC - Banda.lrc"), "[00:05.00] Letra creada en PC");
+      await h.api.loadSongsFromDB();
+      const pcSong = h.api.songs.find(s => s.id === "folder_Solo PC - Banda.mp3");
+      assert.ok(pcSong);
+      const syncedLrc = await h.musicDB.getLyrics(pcSong.id);
+      assert.equal(syncedLrc, "[00:05.00] Letra creada en PC");
+    } finally {
+      serverClosed = true;
+      h.dispose();
+      await new Promise((resolve) => srv.close(resolve));
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("handles 2/3-digit LRC timestamps, trim-aware sync, clip-relative ExoPlayer seek, HTML5 trimmed seek, and LRC shifting", async () => {
+    const fakeIDB = createFakeIndexedDB({ jitterMaxMs: 1 });
+    const fakeLS = createFakeLocalStorage();
+    const nativeSeeks = [];
+    let mockClipStartMs = 10000;
+
+    const npMock = {
+      isAvailable: () => true,
+      isPlaying: () => true,
+      getState: () => JSON.stringify({
+        mediaId: "trim_lrc_1",
+        isPlaying: true,
+        positionMs: 5000,
+        durationMs: 40000,
+        rawDurationMs: 60000,
+        clipStartMs: mockClipStartMs,
+        clipEndMs: 50000,
+        isClipped: true,
+      }),
+      drainListeningStats: () => "[]",
+      seekTo: (ms) => { nativeSeeks.push(ms); },
+      loadDurableBackup: () => "",
+      saveDurableBackup: () => true,
+    };
+
+    const h = await createAppHarness({ fakeIDB, localStorage: fakeLS, nativePlayer: npMock });
+    try {
+      // 1. Parser precision: 3-digit ms (.500 = 0.5s, NOT 5.0s), multi-timestamp, [offset:+500], plain text
+      const parsed = h.api.parseLrcText("[offset:500]\n[00:10.500][00:30.25] Estribillo\n[00:15.50] Verso");
+      assert.equal(parsed.isPlainText, false);
+      assert.equal(parsed.entries.length, 3);
+      assert.equal(parsed.entries[0].time, 10);    // 10.5 - 0.5
+      assert.equal(parsed.entries[1].time, 15);    // 15.5 - 0.5
+      assert.equal(parsed.entries[2].time, 29.75); // 30.25 - 0.5
+
+      const plainParsed = h.api.parseLrcText("Linea uno\nLinea dos");
+      assert.equal(plainParsed.isPlainText, true);
+      assert.deepEqual([...plainParsed.plainLines], ["Linea uno", "Linea dos"]);
+
+      // 2. Shift timestamps (+trimStart and trim-adapted export)
+      const baseLrc = "[00:05.00] Intro cortada\n[00:15.00] Primer verso\n[00:45.00] Ultimo verso\n[00:55.00] Outro cortada";
+      const shiftedPlus = h.api.shiftLrcTimestamps(baseLrc, 10);
+      assert.ok(shiftedPlus.includes("[00:15.00] Intro cortada"));
+      assert.ok(shiftedPlus.includes("[00:25.00] Primer verso"));
+
+      const exportedCut = h.api.shiftLrcTimestamps(baseLrc, -10, { filterToTrim: true, trimStart: 10, trimEnd: 50 });
+      assert.equal(exportedCut.includes("Intro cortada"), false);
+      assert.equal(exportedCut.includes("Outro cortada"), false);
+      assert.ok(exportedCut.includes("[00:05.00] Primer verso"));
+      assert.ok(exportedCut.includes("[00:35.00] Ultimo verso"));
+
+      // 3. Render & sync lyrics on a trimmed song (trimStart=10, trimEnd=50)
+      const song = {
+        id: "trim_lrc_1",
+        title: "Tema Recortado",
+        artist: "Artista",
+        duration: 60,
+        rawDuration: 60,
+        trimStart: 10,
+        trimEnd: 50,
+        trimEnabled: true
+      };
+      h.api.songs = [song];
+      h.api.currentQueue = [song];
+      h.api.currentSongIndex = 0;
+      h.api.usingNativePlayback = true;
+      await h.musicDB.saveLyrics(song.id, baseLrc);
+      await h.api.loadLyricsForSong(song.id);
+
+      const box = h.elements.get("lyrics-scroll-box");
+      assert.equal(box.children.length, 4);
+      assert.equal(box.children[0].classList.contains("trimmed-out"), true);  // 00:05 < 10s
+      assert.equal(box.children[1].classList.contains("trimmed-out"), false); // 00:15 inside [10,50]
+      assert.equal(box.children[3].classList.contains("trimmed-out"), true);  // 00:55 > 50s
+
+      // At absSec = 16s (6s into trimmed playback), line 1 ("Primer verso" at 15s) MUST be active
+      h.api.syncLyricsWithTime(16);
+      assert.equal(box.children[1].classList.contains("active"), true);
+      assert.equal(box.children[0].classList.contains("active"), false);
+
+      // Clicking line 1 (15.0s) in Native mode (clipStartMs=10000) MUST seek to 5000ms (relative!), NOT 15000ms
+      await box.children[1].trigger("click");
+      assert.equal(nativeSeeks[0], 5000);
+
+      // Clicking trimmed-out intro line 0 (5.0s) clamps to start of clip (0ms)
+      await box.children[0].trigger("click");
+      assert.equal(nativeSeeks[1], 0);
+
+      // 4. HTML5 mode trimmed seeking & Repeat-One reset to trimStart
+      h.api.usingNativePlayback = false;
+      h.api.audioElement.duration = 60;
+      assert.equal(h.api.getProgressDurationMs(), 40000);
+      h.api.seekToPosition(0.5);
+      assert.equal(h.api.audioElement.currentTime, 30); // 10 + 0.5 * 40
+
+      h.api.toggleRepeat();
+      assert.equal(h.api.repeatMode, 2);
+      await h.api.audioElement.trigger("ended");
+      assert.equal(h.api.audioElement.currentTime, 10); // Resets to trimStart (10), NOT 0!
     } finally {
       h.dispose();
     }

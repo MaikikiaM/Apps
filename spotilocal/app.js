@@ -238,6 +238,9 @@ async function initSpotiLocalApp() {
         if (typeof renderPlaylistsGrid === "function") renderPlaylistsGrid();
       } else if (tabName === "settings") {
         if (typeof updateStatsAuditCard === "function") updateStatsAuditCard();
+        if (typeof updateServerSyncStatusSummary === "function") updateServerSyncStatusSummary();
+      } else if (tabName === "lyrics") {
+        if (typeof refreshLyricsSyncBar === "function") refreshLyricsSyncBar();
       }
     } catch(e) {}
   };
@@ -279,6 +282,346 @@ async function initSpotiLocalApp() {
     }
   };
 
+  // Server Upload & Bidirectional Sync Helpers (Mobile -> Central PC Server)
+  const AUTO_UPLOAD_PC_LS_KEY = "spotilocal_auto_upload_pc";
+  let _lastKnownServerCatalogFiles = null;
+
+  function getAudioExtensionFromSong(song, blob = null) {
+    const candidates = [song && song.serverFileName, song && song.originalFileName, song && song.audioUrl];
+    for (const c of candidates) {
+      if (!c) continue;
+      const clean = String(c).split("?")[0].split("#")[0];
+      const match = clean.match(/\.([a-z0-9]{2,5})$/i);
+      if (match) return match[1].toLowerCase();
+    }
+    if (blob && blob.type) {
+      const t = blob.type.toLowerCase();
+      if (t.includes("flac")) return "flac";
+      if (t.includes("wav")) return "wav";
+      if (t.includes("mp4") || t.includes("m4a")) return "m4a";
+      if (t.includes("ogg")) return "ogg";
+      if (t.includes("aac")) return "aac";
+      if (t.includes("webm")) return "webm";
+      if (t.includes("opus")) return "opus";
+    }
+    return "mp3";
+  }
+
+  function sanitizeUploadSegment(value) {
+    return String(value || "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^\.+|\.+$/g, "");
+  }
+
+  function getServerFileNameFromSong(song) {
+    if (!song) return "";
+    if (song.serverFileName) return String(song.serverFileName);
+    if (song.audioUrl) {
+      try {
+        const u = new URL(getFullUrl(song.audioUrl), "http://localhost");
+        if (u.pathname.startsWith("/songs/")) {
+          return decodeURIComponent(u.pathname.slice("/songs/".length));
+        }
+      } catch (e) {
+        const idx = String(song.audioUrl).indexOf("/songs/");
+        if (idx !== -1) {
+          try { return decodeURIComponent(String(song.audioUrl).slice(idx + 7).split("?")[0]); } catch (_) {}
+        }
+      }
+    }
+    if (song.id && String(song.id).startsWith("folder_")) {
+      return String(song.id).slice(7);
+    }
+    return "";
+  }
+
+  function deriveUploadFilename(song, blob = null) {
+    const ext = getAudioExtensionFromSong(song, blob);
+    const existingServerName = getServerFileNameFromSong(song);
+    if (existingServerName) return existingServerName;
+    if (song && song.originalFileName) {
+      const stem = sanitizeUploadSegment(String(song.originalFileName).replace(/\.[^/.]+$/, ""));
+      if (stem && !/^song_\d+/.test(stem)) return `${stem}.${ext}`;
+    }
+    const cleanTitle = sanitizeUploadSegment(song && song.title);
+    const cleanArtist = sanitizeUploadSegment(song && song.artist);
+    if (cleanTitle && cleanArtist && !isGenericArtistName(cleanArtist)) {
+      return `${cleanTitle} - ${cleanArtist}.${ext}`;
+    }
+    if (cleanTitle) return `${cleanTitle}.${ext}`;
+    return `${sanitizeUploadSegment(song && song.id) || ("Cancion_" + Date.now())}.${ext}`;
+  }
+
+  function extractSongsPathname(url) {
+    if (!url) return "";
+    try {
+      const parsed = new URL(url, "http://localhost");
+      return parsed.pathname || "";
+    } catch (e) {
+      return String(url).split("?")[0];
+    }
+  }
+
+  async function fetchServerSongsCatalog(timeoutMs = 2500) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(getFullUrl("/api/songs"), {
+        cache: "no-store",
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      if (!res.ok) return { reachable: false, files: [] };
+      const files = await res.json();
+      const list = Array.isArray(files) ? files : [];
+      _lastKnownServerCatalogFiles = list;
+      return { reachable: true, files: list };
+    } catch (e) {
+      return { reachable: false, files: [] };
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }
+
+  function isSongSyncedOnServer(song, serverFiles = _lastKnownServerCatalogFiles) {
+    if (!song) return false;
+    const songFile = getServerFileNameFromSong(song);
+    const songPath = extractSongsPathname(song.audioUrl);
+    if (Array.isArray(serverFiles) && serverFiles.length > 0) {
+      return serverFiles.some(item => {
+        if (!item) return false;
+        if (songFile && item.name === songFile) return true;
+        if (songPath && item.url && extractSongsPathname(item.url) === songPath) return true;
+        return false;
+      });
+    }
+    return Boolean(songFile && (songPath.startsWith("/songs/") || String(song.id || "").startsWith("folder_")));
+  }
+
+  function getPendingServerUploadSongs(songList = songs, serverFiles = _lastKnownServerCatalogFiles) {
+    if (!Array.isArray(songList)) return [];
+    return songList.filter(song => {
+      if (!song || isSongDeleted(song.id)) return false;
+      const hasAudio = Boolean(song.hasAudioBlob || (song.audioBlob instanceof Blob && song.audioBlob.size > 0));
+      if (!hasAudio) return false;
+      return !isSongSyncedOnServer(song, serverFiles);
+    });
+  }
+
+  function updateServerSyncStatusSummary(serverFiles = _lastKnownServerCatalogFiles) {
+    const lbl = document.getElementById("server-sync-status-lbl");
+    if (!lbl) return;
+    const pending = getPendingServerUploadSongs(songs, serverFiles);
+    const syncedCount = Array.isArray(songs) ? Math.max(0, songs.length - pending.length) : 0;
+    if (pending.length === 0) {
+      lbl.textContent = songs.length > 0
+        ? `✅ Las ${songs.length} canciones están sincronizadas con el servidor PC.`
+        : "Sin canciones locales todavía.";
+      lbl.style.color = "var(--spotify-green)";
+    } else {
+      lbl.textContent = `📤 ${pending.length} canción${pending.length === 1 ? "" : "es"} solo en el móvil pendiente${pending.length === 1 ? "" : "s"} de subir al PC (${syncedCount} ya en PC).`;
+      lbl.style.color = "#93c5fd";
+    }
+  }
+
+  async function uploadLyricsToServer(song, lrcText) {
+    if (!song || !lrcText || !String(lrcText).trim()) return { ok: false, reason: "empty" };
+    const songFileName = getServerFileNameFromSong(song) || deriveUploadFilename(song, null);
+    try {
+      const res = await fetch(getFullUrl("/api/lyrics/upload"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          songFileName,
+          title: song.title || "",
+          artist: song.artist || "",
+          lrcContent: lrcText
+        })
+      });
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = await res.json();
+      return data && data.ok ? data : { ok: false };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async function uploadSongToServer(song, { force = false } = {}) {
+    if (!song) return { ok: false, reason: "invalid_song" };
+    const blob = await getBlobFromAnySource(song);
+    if (!blob || !(blob instanceof Blob) || blob.size <= 0) {
+      return { ok: false, reason: "no_blob" };
+    }
+
+    const targetName = deriveUploadFilename(song, blob);
+    const ext = getAudioExtensionFromSong(song, blob);
+    const isTrimActive = song.trimEnabled !== false;
+    const headers = {
+      "Content-Type": blob.type || getAudioMimeType(targetName, "audio/mpeg"),
+      "X-File-Name": encodeURIComponent(targetName),
+      "X-Song-Id": encodeURIComponent(song.id || ""),
+      "X-Song-Title": encodeURIComponent(song.title || ""),
+      "X-Song-Artist": encodeURIComponent(song.artist || ""),
+      "X-Song-Album": encodeURIComponent(song.album || ""),
+      "X-Song-Ext": encodeURIComponent(ext),
+      "X-Trim-Start": String(typeof song.trimStart === "number" ? song.trimStart : 0),
+      "X-Trim-End": String(typeof song.trimEnd === "number" ? song.trimEnd : 0),
+      "X-Trim-Enabled": isTrimActive ? "1" : "0",
+      "X-Gain-Db": String(typeof song.gainDb === "number" ? song.gainDb : 0),
+      "X-Raw-Duration": String(typeof song.rawDuration === "number" && song.rawDuration > 0 ? song.rawDuration : (song.duration || 0))
+    };
+    if (force) headers["X-Overwrite"] = "1";
+
+    const res = await fetch(getFullUrl("/api/songs/upload"), {
+      method: "POST",
+      headers,
+      body: blob
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const data = await res.json();
+    if (!data || !data.ok || !data.url) {
+      return { ok: false, reason: "bad_response" };
+    }
+
+    const resolvedUrl = getFullUrl(data.url);
+    const linkSongRecord = (rec) => {
+      if (!rec) return;
+      rec.audioUrl = resolvedUrl;
+      rec.serverFileName = data.name;
+    };
+    linkSongRecord(song);
+    const masterSong = songs.find(s => s && s.id === song.id);
+    if (masterSong && masterSong !== song) linkSongRecord(masterSong);
+    currentQueue.forEach(q => { if (q && q.id === song.id) linkSongRecord(q); });
+    unshuffledQueue.forEach(q => { if (q && q.id === song.id) linkSongRecord(q); });
+    pendingQueue.forEach(q => { if (q && q.id === song.id) linkSongRecord(q); });
+
+    if (typeof musicDB !== "undefined") {
+      if (musicDB.saveSongMeta) await musicDB.saveSongMeta(masterSong || song).catch(() => {});
+      else if (musicDB.saveSong) await musicDB.saveSong(masterSong || song).catch(() => {});
+    }
+
+    // If this song already has .lrc lyrics on the phone, sync them to PC too
+    try {
+      if (typeof musicDB !== "undefined" && musicDB.getLyrics) {
+        const lrc = await musicDB.getLyrics(song.id);
+        if (lrc && lrc.trim()) {
+          await uploadLyricsToServer(masterSong || song, lrc);
+        }
+      }
+    } catch (e) {}
+
+    return { ok: true, alreadyExists: Boolean(data.alreadyExists), name: data.name, url: resolvedUrl };
+  }
+
+  window.uploadLocalSongsToServer = async function({ onlyPending = true, targetSongId = null } = {}) {
+    const btn = document.getElementById("btn-upload-to-server");
+    const statusLbl = document.getElementById("server-sync-status-lbl");
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Conectando con PC (${activeServerIp})...`;
+    }
+    if (typeof showToast === "function") showToast(`Conectando con servidor PC (${activeServerIp})... 📤`);
+
+    try {
+      const catalog = await fetchServerSongsCatalog(3000);
+      if (!catalog.reachable) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = `<i class="fa-solid fa-triangle-exclamation" style="color:#fbbf24;"></i> PC no conectado`;
+          setTimeout(() => {
+            btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> Subir al Servidor PC 📤`;
+          }, 3500);
+        }
+        if (statusLbl) {
+          statusLbl.textContent = `⚠️ No se pudo conectar con http://${activeServerIp}:3000. Comprueba el Wi-Fi y que el servidor esté encendido.`;
+          statusLbl.style.color = "#fbbf24";
+        }
+        if (typeof showToast === "function") showToast(`No se pudo conectar con ${activeServerIp}:3000 ⚠️`);
+        return { ok: false, uploaded: 0, alreadyOnServer: 0, failed: 0 };
+      }
+
+      let targets = [];
+      if (targetSongId) {
+        const found = songs.find(s => s && s.id === targetSongId);
+        if (found) targets = [found];
+      } else if (onlyPending) {
+        targets = getPendingServerUploadSongs(songs, catalog.files);
+      } else {
+        targets = songs.filter(s => s && !isSongDeleted(s.id));
+      }
+
+      if (targets.length === 0) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = `<i class="fa-solid fa-circle-check" style="color:#93c5fd;"></i> Todo ya está en el PC ✓`;
+          setTimeout(() => {
+            btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> Subir al Servidor PC 📤`;
+          }, 3000);
+        }
+        updateServerSyncStatusSummary(catalog.files);
+        if (typeof showToast === "function") showToast("Todas tus canciones ya están en el servidor PC ✅");
+        return { ok: true, uploaded: 0, alreadyOnServer: 0, failed: 0 };
+      }
+
+      let uploaded = 0;
+      let alreadyOnServer = 0;
+      let failed = 0;
+
+      for (let i = 0; i < targets.length; i++) {
+        const song = targets[i];
+        if (btn) {
+          btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Subiendo ${i + 1}/${targets.length}: ${song.title || "canción"}...`;
+        }
+        try {
+          const res = await uploadSongToServer(song, { force: Boolean(targetSongId) });
+          if (res && res.ok) {
+            if (res.alreadyExists) alreadyOnServer++;
+            else uploaded++;
+          } else {
+            failed++;
+          }
+        } catch (e) {
+          failed++;
+        }
+      }
+
+      const refreshedCatalog = await fetchServerSongsCatalog(2500);
+      if (typeof saveCachedSongs === "function") saveCachedSongs(songs);
+      if (typeof scheduleDurableBackup === "function") scheduleDurableBackup();
+      updateServerSyncStatusSummary(refreshedCatalog.reachable ? refreshedCatalog.files : _lastKnownServerCatalogFiles);
+
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = failed === 0
+          ? `<i class="fa-solid fa-circle-check"></i> ¡${uploaded + alreadyOnServer} enviadas al PC! 📤`
+          : `<i class="fa-solid fa-triangle-exclamation"></i> ${uploaded} subidas, ${failed} fallos`;
+        setTimeout(() => {
+          btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> Subir al Servidor PC 📤`;
+        }, 3500);
+      }
+
+      if (typeof showToast === "function") {
+        showToast(failed === 0
+          ? `📤 Subida al PC completada (${uploaded} nuevas, ${alreadyOnServer} ya existentes)`
+          : `⚠️ Subidas ${uploaded}, errores ${failed}`);
+      }
+      return { ok: failed === 0, uploaded, alreadyOnServer, failed };
+    } catch (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-triangle-exclamation" style="color:#ff5555;"></i> Error al subir al PC`;
+        setTimeout(() => {
+          btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> Subir al Servidor PC 📤`;
+        }, 3500);
+      }
+      return { ok: false, uploaded: 0, alreadyOnServer: 0, failed: 1 };
+    }
+  };
+
   window.forceSyncMusic = async function() {
     const btn = document.getElementById("btn-force-sync");
     if (btn) {
@@ -314,6 +657,7 @@ async function initSpotiLocalApp() {
           }, 3500);
         }
       }
+      updateServerSyncStatusSummary();
     } catch(err) {
       if (btn) {
         btn.disabled = false;
@@ -346,7 +690,7 @@ async function initSpotiLocalApp() {
     link.click();
   };
 
-  const CURRENT_APP_VERSION = "1.8.7";
+  const CURRENT_APP_VERSION = "1.8.8";
 
   if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persist === "function") {
     navigator.storage.persist().catch(() => {});
@@ -933,6 +1277,29 @@ async function initSpotiLocalApp() {
   const lyricsTitle = document.getElementById("lyrics-title");
   const lyricsArtist = document.getElementById("lyrics-artist");
   const btnShowLyricsModal = document.getElementById("btn-show-lyrics-modal");
+  const btnOpenLyricsEditor = document.getElementById("btn-open-lyrics-editor");
+  const btnExportLyrics = document.getElementById("btn-export-lyrics");
+  const lyricsSyncBar = document.getElementById("lyrics-sync-bar");
+  const lyricsTrimBadge = document.getElementById("lyrics-trim-badge");
+  const lyricsTrimBadgeText = document.getElementById("lyrics-trim-badge-text");
+  const lyricsShiftControls = document.getElementById("lyrics-shift-controls");
+  const btnLrcShiftM1 = document.getElementById("btn-lrc-shift-m1");
+  const btnLrcShiftM05 = document.getElementById("btn-lrc-shift-m05");
+  const btnLrcShiftP05 = document.getElementById("btn-lrc-shift-p05");
+  const btnLrcShiftP1 = document.getElementById("btn-lrc-shift-p1");
+  const btnLrcShiftTrimPlus = document.getElementById("btn-lrc-shift-trim-plus");
+  const btnLrcShiftTrimMinus = document.getElementById("btn-lrc-shift-trim-minus");
+  const btnLrcUploadPc = document.getElementById("btn-lrc-upload-pc");
+  const lyricsEditorModal = document.getElementById("lyrics-editor-modal");
+  const btnCloseLyricsEditor = document.getElementById("btn-close-lyrics-editor");
+  const lyricsEditorSongLabel = document.getElementById("lyrics-editor-song-label");
+  const lyricsEditorTextarea = document.getElementById("lyrics-editor-textarea");
+  const lyricsEditorTrimOpt = document.getElementById("lyrics-editor-trim-opt");
+  const lyricsEditorShiftTrimChk = document.getElementById("lyrics-editor-shift-trim-chk");
+  const lyricsEditorTrimOptText = document.getElementById("lyrics-editor-trim-opt-text");
+  const btnSaveLyricsEditor = document.getElementById("btn-save-lyrics-editor");
+  const btnExportLyricsTrimmed = document.getElementById("btn-export-lyrics-trimmed");
+  const btnDeleteLyrics = document.getElementById("btn-delete-lyrics");
 
   // Settings
   const sleepTimerSelect = document.getElementById("sleep-timer-select");
@@ -940,6 +1307,18 @@ async function initSpotiLocalApp() {
   const timerCountdown = document.getElementById("timer-countdown");
   const btnClearDb = document.getElementById("btn-clear-db");
   const btnExportDb = document.getElementById("btn-export-db");
+  const toggleAutoUploadPc = document.getElementById("toggle-auto-upload-pc");
+  if (toggleAutoUploadPc) {
+    toggleAutoUploadPc.checked = localStorage.getItem(AUTO_UPLOAD_PC_LS_KEY) === "1";
+    toggleAutoUploadPc.addEventListener("change", () => {
+      localStorage.setItem(AUTO_UPLOAD_PC_LS_KEY, toggleAutoUploadPc.checked ? "1" : "0");
+      if (typeof showToast === "function") {
+        showToast(toggleAutoUploadPc.checked
+          ? "Subida automática al servidor PC activada 📤"
+          : "Subida automática al servidor PC desactivada");
+      }
+    });
+  }
 
   // Resize canvas
   resizeCanvas();
@@ -1343,6 +1722,7 @@ async function initSpotiLocalApp() {
           album: metadata.album || "Música en Móvil",
           year: metadata.year || "2026",
           genre: metadata.genre || "Audio Local",
+          originalFileName: file.name || "",
           audioBlob: file,
           hasAudioBlob: true,
           coverBlob: metadata.coverBlob || null,
@@ -1404,6 +1784,12 @@ async function initSpotiLocalApp() {
 
     if (addedCount > 0 && typeof showToast === "function") {
       showToast(addedCount === 1 ? `¡"${lastAddedTitle}" añadida con éxito! 🎵` : `¡${addedCount} canciones añadidas con éxito! 🎵`);
+    }
+
+    updateServerSyncStatusSummary();
+
+    if (addedCount > 0 && localStorage.getItem(AUTO_UPLOAD_PC_LS_KEY) === "1" && typeof window.uploadLocalSongsToServer === "function") {
+      window.uploadLocalSongsToServer({ onlyPending: true }).catch(() => {});
     }
 
     // Non-blocking background sync with native bridge
@@ -3726,16 +4112,27 @@ async function initSpotiLocalApp() {
         clearTimeout(timeoutId);
         if (res.ok) {
           const files = await res.json();
+          _lastKnownServerCatalogFiles = Array.isArray(files) ? files : [];
           if (statusCb) statusCb(`¡Recibidas ${files.length} canciones del PC!`);
           const apiSongs = files.map(item => {
             const parsedMeta = parseSongFilename(item.name);
+            const srvMeta = (item.meta && typeof item.meta === "object") ? item.meta : {};
             return {
               id: `folder_${item.name}`,
-              title: parsedMeta.title,
-              artist: parsedMeta.artist,
-              album: "Música FLAC / Local",
+              title: srvMeta.title || parsedMeta.title,
+              artist: srvMeta.artist || parsedMeta.artist,
+              album: srvMeta.album || "Música FLAC / Local",
               year: "2026",
               genre: "FLAC Audio",
+              serverFileName: item.name,
+              lrcUrl: item.lrcUrl || "",
+              lrcUpdatedAt: Number(item.lrcUpdatedAt) || 0,
+              trimStart: typeof srvMeta.trimStart === "number" ? srvMeta.trimStart : 0,
+              trimEnd: typeof srvMeta.trimEnd === "number" ? srvMeta.trimEnd : 0,
+              trimEnabled: srvMeta.trimEnabled !== undefined ? srvMeta.trimEnabled : true,
+              gainDb: typeof srvMeta.gainDb === "number" ? srvMeta.gainDb : 0,
+              rawDuration: typeof srvMeta.rawDuration === "number" ? srvMeta.rawDuration : 0,
+              duration: typeof srvMeta.rawDuration === "number" ? srvMeta.rawDuration : 0,
               audioUrl: getFullUrl(item.url),
               audioBlob: null,
               coverBlob: null,
@@ -3770,7 +4167,11 @@ async function initSpotiLocalApp() {
                 apiArtistNorm && !isGenericArtistName(apiSong.artist)
               );
               for (const [id, dbSong] of songMap.entries()) {
-                if (dbSong.audioUrl && apiSong.audioUrl && dbSong.audioUrl === apiSong.audioUrl) {
+                const dbPath = extractSongsPathname(dbSong.audioUrl);
+                const apiPath = extractSongsPathname(apiSong.audioUrl);
+                if ((dbSong.audioUrl && apiSong.audioUrl && dbSong.audioUrl === apiSong.audioUrl) ||
+                    (dbPath && apiPath && dbPath === apiPath) ||
+                    (dbSong.serverFileName && apiSong.serverFileName && dbSong.serverFileName === apiSong.serverFileName)) {
                   existingKey = id;
                   break;
                 }
@@ -3858,6 +4259,8 @@ async function initSpotiLocalApp() {
             renderWrappedStats();
             renderHistoricalRanking();
           }
+          await syncSidecarLyricsFromApi(apiSongs, songs);
+          updateServerSyncStatusSummary(files);
         }
       } catch (e) {
         console.warn("Background API sync warning:", e);
@@ -3869,6 +4272,41 @@ async function initSpotiLocalApp() {
 
     _libraryInitialHydrationDone = true;
     hydrateCoverArt(songs);
+    updateServerSyncStatusSummary();
+  }
+
+  async function syncSidecarLyricsFromApi(apiSongs, targetSongs) {
+    if (!Array.isArray(apiSongs) || !Array.isArray(targetSongs) || typeof musicDB === "undefined" || !musicDB.saveLyrics) return;
+    for (const apiSong of apiSongs) {
+      if (!apiSong || !apiSong.lrcUrl) continue;
+      const apiPath = extractSongsPathname(apiSong.audioUrl);
+      const matched = targetSongs.find(s =>
+        s && (
+          s.id === apiSong.id ||
+          (s.serverFileName && apiSong.serverFileName && s.serverFileName === apiSong.serverFileName) ||
+          (apiPath && extractSongsPathname(s.audioUrl) === apiPath)
+        )
+      );
+      if (!matched) continue;
+      try {
+        const existingLyrics = musicDB.getLyrics ? await musicDB.getLyrics(matched.id) : null;
+        const serverNewer = apiSong.lrcUpdatedAt > 0 && apiSong.lrcUpdatedAt > (matched.serverLrcUpdatedAt || 0);
+        if (!existingLyrics || (serverNewer && !matched.lyricsLocallyEdited)) {
+          const resp = await fetch(getFullUrl(apiSong.lrcUrl), { cache: "no-store" });
+          if (resp.ok) {
+            const text = await resp.text();
+            if (text && text.trim()) {
+              await musicDB.saveLyrics(matched.id, text);
+              matched.serverLrcUpdatedAt = apiSong.lrcUpdatedAt || Date.now();
+              if (musicDB.saveSongMeta) await musicDB.saveSongMeta(matched).catch(() => {});
+              if (currentQueue[currentSongIndex]?.id === matched.id) {
+                parseAndRenderLyrics(text);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
   }
 
   async function hydrateCoverArt(songList) {
@@ -6108,9 +6546,12 @@ async function initSpotiLocalApp() {
     scheduleDurableBackup();
 
     if (repeatMode === 2) {
-      audioElement.currentTime = 0;
+      const activeSong = currentQueue[currentSongIndex];
+      const trimActive = Boolean(activeSong && activeSong.trimEnabled !== false);
+      const tStart = (trimActive && typeof activeSong.trimStart === "number" && activeSong.trimStart > 0) ? activeSong.trimStart : 0;
+      audioElement.currentTime = tStart;
       hasScrobbledCurrentPlay = false;
-      lastTimeUpdate = 0;
+      lastTimeUpdate = tStart;
       lastProgressWallTime = Date.now();
       const replayPromise = audioElement.play();
       if (replayPromise && typeof replayPromise.catch === "function") {
@@ -6476,8 +6917,8 @@ async function initSpotiLocalApp() {
 
         // Lyrics and position sync (absolute track position)
         const absSec = ((st.clipStartMs || 0) + (st.positionMs || 0)) / 1000;
-        if (st.isPlaying && curSec > 0) {
-          lastTimeUpdate = curSec;
+        if (st.isPlaying || curSec >= 0) {
+          if (st.isPlaying && curSec > 0) lastTimeUpdate = curSec;
           syncLyricsWithTime(absSec);
         }
         if (trimSongModal && !trimSongModal.classList.contains("hidden") && trimmingSong && trimmingSong.id === st.mediaId) {
@@ -6790,6 +7231,8 @@ async function initSpotiLocalApp() {
   let tempEditCoverBlob = null;
   let tempEditCoverUrl = null;
 
+  const btnEditUploadToServer = document.getElementById("btn-edit-upload-to-server");
+
   function openEditMetaModal(song) {
     if (!editMetaModal || !editTitleInput || !editArtistInput || !editAlbumInput) return;
     editingSongId = song.id;
@@ -6801,7 +7244,31 @@ async function initSpotiLocalApp() {
     if (editCoverPreview) {
       editCoverPreview.src = getCoverSrc(song);
     }
+    if (btnEditUploadToServer) {
+      const alreadySynced = isSongSyncedOnServer(song);
+      btnEditUploadToServer.innerHTML = alreadySynced
+        ? `<i class="fa-solid fa-cloud-arrow-up"></i> Actualizar en Servidor PC`
+        : `<i class="fa-solid fa-cloud-arrow-up"></i> Subir esta canción al Servidor PC`;
+    }
     editMetaModal.classList.remove("hidden");
+  }
+
+  if (btnEditUploadToServer) {
+    btnEditUploadToServer.addEventListener("click", async () => {
+      if (!editingSongId || typeof window.uploadLocalSongsToServer !== "function") return;
+      btnEditUploadToServer.disabled = true;
+      btnEditUploadToServer.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Subiendo al PC...`;
+      try {
+        const res = await window.uploadLocalSongsToServer({ onlyPending: false, targetSongId: editingSongId });
+        btnEditUploadToServer.innerHTML = res && res.ok
+          ? `<i class="fa-solid fa-circle-check" style="color:#1db954;"></i> Sincronizada con Servidor PC ✓`
+          : `<i class="fa-solid fa-triangle-exclamation" style="color:#fbbf24;"></i> No se pudo subir al PC`;
+      } catch (e) {
+        btnEditUploadToServer.innerHTML = `<i class="fa-solid fa-triangle-exclamation" style="color:#fbbf24;"></i> Error al subir al PC`;
+      } finally {
+        btnEditUploadToServer.disabled = false;
+      }
+    });
   }
 
   if (btnEditPickCover && editCoverFileInput) {
@@ -7617,13 +8084,20 @@ async function initSpotiLocalApp() {
         if (isEnabled) {
           if (trimmingSong.trimStart > 0 && curPos < trimmingSong.trimStart) {
             if (usingNativePlayback && window.SpotiLocalNativePlayer && window.SpotiLocalNativePlayer.seekTo) {
-              window.SpotiLocalNativePlayer.seekTo(Math.round(trimmingSong.trimStart * 1000));
+              // syncNativeQueue() already converts to clip-relative position; 0 starts cleanly at trimStart
+              window.SpotiLocalNativePlayer.seekTo(0);
             } else if (audioElement) {
               audioElement.currentTime = trimmingSong.trimStart;
             }
           } else if (trimmingSong.trimEnd > 0 && curPos >= trimmingSong.trimEnd) {
             playNextSong();
           }
+        }
+        if (currentRawLyricsText) {
+          parseAndRenderLyrics(currentRawLyricsText);
+          syncLyricsWithTime(getPlaybackCurrentTime());
+        } else if (typeof refreshLyricsSyncBar === "function") {
+          refreshLyricsSyncBar();
         }
       }
 
@@ -7712,6 +8186,17 @@ async function initSpotiLocalApp() {
     }
   });
 
+  function getActiveSongTrimBounds(song) {
+    if (!song) return { trimActive: false, trimStart: 0, trimEnd: 0, rawDuration: 0 };
+    const trimActive = song.trimEnabled !== false;
+    const rawDuration = (typeof song.rawDuration === "number" && song.rawDuration > 0)
+      ? song.rawDuration
+      : (typeof song.duration === "number" && song.duration > 0 ? song.duration : 0);
+    const trimStart = (trimActive && typeof song.trimStart === "number" && song.trimStart > 0.05) ? song.trimStart : 0;
+    const trimEnd = (trimActive && typeof song.trimEnd === "number" && song.trimEnd > trimStart + 0.1) ? song.trimEnd : 0;
+    return { trimActive, trimStart, trimEnd, rawDuration };
+  }
+
   function getProgressDurationMs() {
     const useNative = usingNativePlayback && typeof window.SpotiLocalNativePlayer !== "undefined" && window.SpotiLocalNativePlayer.getState;
     if (useNative) {
@@ -7720,7 +8205,18 @@ async function initSpotiLocalApp() {
         if (st.durationMs > 0) return st.durationMs;
       } catch(e) {}
     }
-    return Number.isFinite(audioElement.duration) ? audioElement.duration * 1000 : 0;
+    const rawDurSec = Number.isFinite(audioElement.duration) ? audioElement.duration : 0;
+    const activeSong = currentQueue[currentSongIndex];
+    if (activeSong && rawDurSec > 0) {
+      const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
+      if (trimActive) {
+        const effectiveEnd = trimEnd > trimStart ? trimEnd : rawDurSec;
+        if (effectiveEnd > trimStart) {
+          return (effectiveEnd - trimStart) * 1000;
+        }
+      }
+    }
+    return rawDurSec * 1000;
   }
 
   function seekFromPointer(event, container) {
@@ -7748,7 +8244,11 @@ async function initSpotiLocalApp() {
     if (useNative) {
       window.SpotiLocalNativePlayer.seekTo(seekMs);
     } else {
-      audioElement.currentTime = seekMs / 1000;
+      const activeSong = currentQueue[currentSongIndex];
+      const { trimActive, trimStart } = getActiveSongTrimBounds(activeSong);
+      const targetSec = (trimActive ? trimStart : 0) + (seekMs / 1000);
+      audioElement.currentTime = targetSec;
+      syncLyricsWithTime(targetSec);
     }
     updateMediaSessionPosition();
   }
@@ -8136,16 +8636,355 @@ async function initSpotiLocalApp() {
   }
 
   // --------------------------------------------------------------------------
-  // LYRICS (.LRC PARSER & AUTO SCROLL)
+  // LYRICS (.LRC PARSER, TRIM COMPATIBILITY, SYNC TOOLS & AUTO SCROLL)
   // --------------------------------------------------------------------------
+
+  let currentRawLyricsText = "";
+  let _lastActiveLyricIdx = -1;
+
+  function parseLrcTimestamp(minStr, secStr, fracStr) {
+    const min = parseInt(minStr, 10) || 0;
+    const sec = parseInt(secStr, 10) || 0;
+    const frac = fracStr ? Number("0." + fracStr) : 0;
+    return min * 60 + sec + (Number.isFinite(frac) ? frac : 0);
+  }
+
+  function formatLrcTimestamp(secs) {
+    const clamped = Math.max(0, Number(secs) || 0);
+    const totalCs = Math.round(clamped * 100);
+    const mins = Math.floor(totalCs / 6000);
+    const remSec = Math.floor((totalCs % 6000) / 100);
+    const cs = totalCs % 100;
+    return `[${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}.${String(cs).padStart(2, "0")}]`;
+  }
+
+  function parseLrcText(lrcText) {
+    const raw = String(lrcText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const lines = raw.split("\n");
+    const tsRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    const offsetMatch = raw.match(/\[offset\s*:\s*([+-]?\d+)\s*\]/i);
+    const offsetSec = offsetMatch ? (parseInt(offsetMatch[1], 10) || 0) / 1000 : 0;
+
+    const entries = [];
+    const plainLines = [];
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      // Ignore LRC header metadata tags like [ar:...], [ti:...], [al:...], [offset:...]
+      if (/^\[(ar|ti|al|au|by|length|offset|re|ve)\s*:[^\]]*\]$/i.test(trimmed)) {
+        continue;
+      }
+
+      tsRegex.lastIndex = 0;
+      const timestamps = [];
+      let match;
+      while ((match = tsRegex.exec(trimmed)) !== null) {
+        timestamps.push(Math.max(0, parseLrcTimestamp(match[1], match[2], match[3]) - offsetSec));
+      }
+
+      const lyricText = trimmed.replace(tsRegex, "").trim();
+      if (timestamps.length > 0) {
+        if (lyricText) {
+          for (const t of timestamps) {
+            entries.push({ time: Math.round(t * 1000) / 1000, text: lyricText });
+          }
+        }
+      } else {
+        plainLines.push(trimmed);
+      }
+    }
+
+    entries.sort((a, b) => a.time - b.time);
+    return {
+      entries,
+      plainLines,
+      isPlainText: entries.length === 0 && plainLines.length > 0
+    };
+  }
+
+  function shiftLrcTimestamps(lrcText, deltaSeconds, options = {}) {
+    const raw = String(lrcText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const delta = Number(deltaSeconds) || 0;
+    const filterToTrim = Boolean(options && options.filterToTrim);
+    const trimStart = Number(options && options.trimStart) || 0;
+    const trimEnd = Number(options && options.trimEnd) || 0;
+    const tsRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
+    const outLines = [];
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        outLines.push("");
+        continue;
+      }
+      if (/^\[offset\s*:[^\]]*\]$/i.test(trimmed)) {
+        continue;
+      }
+
+      tsRegex.lastIndex = 0;
+      const matches = [];
+      let m;
+      while ((m = tsRegex.exec(trimmed)) !== null) {
+        matches.push({
+          full: m[0],
+          sec: parseLrcTimestamp(m[1], m[2], m[3])
+        });
+      }
+
+      if (matches.length === 0) {
+        outLines.push(line);
+        continue;
+      }
+
+      const lyricBody = trimmed.replace(tsRegex, "").trim();
+      const keptTimestamps = [];
+      for (const item of matches) {
+        if (filterToTrim) {
+          if (trimStart > 0 && item.sec < trimStart - 0.05) continue;
+          if (trimEnd > 0 && item.sec > trimEnd + 0.05) continue;
+        }
+        keptTimestamps.push(formatLrcTimestamp(Math.max(0, item.sec + delta)));
+      }
+      if (keptTimestamps.length > 0) {
+        outLines.push(`${keptTimestamps.join("")}${lyricBody ? " " + lyricBody : ""}`);
+      }
+    }
+
+    return outLines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  function refreshLyricsSyncBar() {
+    const activeSong = currentQueue[currentSongIndex];
+    const hasLyrics = Boolean(currentRawLyricsText && currentRawLyricsText.trim());
+    const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
+    const hasActiveTrim = Boolean(trimActive && (trimStart > 0.05 || trimEnd > 0.1));
+
+    if (btnExportLyrics) {
+      btnExportLyrics.classList.toggle("hidden", !hasLyrics);
+    }
+
+    if (!lyricsSyncBar) return;
+    if (!activeSong || (!hasLyrics && !hasActiveTrim)) {
+      lyricsSyncBar.classList.add("hidden");
+      return;
+    }
+
+    lyricsSyncBar.classList.remove("hidden");
+
+    if (lyricsTrimBadge && lyricsTrimBadgeText) {
+      if (hasActiveTrim) {
+        lyricsTrimBadge.classList.remove("hidden");
+        const startTxt = formatTrimTime(trimStart);
+        const endTxt = trimEnd > 0 ? formatTrimTime(trimEnd) : "Fin";
+        lyricsTrimBadgeText.textContent = `Recorte activo (${startTxt} → ${endTxt}) · Sincronización compensada`;
+      } else {
+        lyricsTrimBadge.classList.add("hidden");
+      }
+    }
+
+    if (lyricsShiftControls) {
+      lyricsShiftControls.classList.toggle("hidden", !hasLyrics || currentLyrics.length === 0);
+    }
+    if (btnLrcShiftTrimPlus) {
+      const showShift = Boolean(hasLyrics && currentLyrics.length > 0 && trimActive && trimStart > 0.1);
+      btnLrcShiftTrimPlus.classList.toggle("hidden", !showShift);
+      if (showShift) btnLrcShiftTrimPlus.textContent = `+ Recorte (+${trimStart.toFixed(1)}s)`;
+    }
+    if (btnLrcShiftTrimMinus) {
+      const showShift = Boolean(hasLyrics && currentLyrics.length > 0 && trimActive && trimStart > 0.1);
+      btnLrcShiftTrimMinus.classList.toggle("hidden", !showShift);
+      if (showShift) btnLrcShiftTrimMinus.textContent = `- Recorte (-${trimStart.toFixed(1)}s)`;
+    }
+  }
+
+  async function saveAndRenderSongLyrics(song, lrcText, { markEdited = true, syncToServer = false } = {}) {
+    if (!song || !song.id) return false;
+    const cleanText = String(lrcText || "").trim();
+    if (!cleanText) return false;
+    await musicDB.saveLyrics(song.id, cleanText);
+    if (markEdited) {
+      song.lyricsLocallyEdited = true;
+      const master = songs.find(s => s && s.id === song.id);
+      if (master) master.lyricsLocallyEdited = true;
+      if (musicDB.saveSongMeta) await musicDB.saveSongMeta(master || song).catch(() => {});
+    }
+    if (currentQueue[currentSongIndex]?.id === song.id) {
+      parseAndRenderLyrics(cleanText);
+      syncLyricsWithTime(getPlaybackCurrentTime());
+    }
+    scheduleDurableBackup();
+    if (syncToServer) {
+      await uploadLyricsToServer(song, cleanText);
+    }
+    return true;
+  }
+
+  async function applyLyricShiftDelta(deltaSec) {
+    const activeSong = currentQueue[currentSongIndex];
+    if (!activeSong || !currentRawLyricsText) return;
+    const shifted = shiftLrcTimestamps(currentRawLyricsText, deltaSec);
+    if (!shifted) return;
+    await saveAndRenderSongLyrics(activeSong, shifted, { markEdited: true });
+    if (typeof showToast === "function") {
+      const sign = deltaSec >= 0 ? "+" : "";
+      showToast(`Letra ajustada ${sign}${deltaSec.toFixed(1)}s 🎵`);
+    }
+  }
+
+  if (btnLrcShiftM1) btnLrcShiftM1.addEventListener("click", () => applyLyricShiftDelta(-1));
+  if (btnLrcShiftM05) btnLrcShiftM05.addEventListener("click", () => applyLyricShiftDelta(-0.5));
+  if (btnLrcShiftP05) btnLrcShiftP05.addEventListener("click", () => applyLyricShiftDelta(0.5));
+  if (btnLrcShiftP1) btnLrcShiftP1.addEventListener("click", () => applyLyricShiftDelta(1));
+  if (btnLrcShiftTrimPlus) {
+    btnLrcShiftTrimPlus.addEventListener("click", () => {
+      const { trimStart } = getActiveSongTrimBounds(currentQueue[currentSongIndex]);
+      if (trimStart > 0) applyLyricShiftDelta(trimStart);
+    });
+  }
+  if (btnLrcShiftTrimMinus) {
+    btnLrcShiftTrimMinus.addEventListener("click", () => {
+      const { trimStart } = getActiveSongTrimBounds(currentQueue[currentSongIndex]);
+      if (trimStart > 0) applyLyricShiftDelta(-trimStart);
+    });
+  }
+  if (btnLrcUploadPc) {
+    btnLrcUploadPc.addEventListener("click", async () => {
+      const activeSong = currentQueue[currentSongIndex];
+      if (!activeSong || !currentRawLyricsText) return;
+      btnLrcUploadPc.disabled = true;
+      const res = await uploadLyricsToServer(activeSong, currentRawLyricsText);
+      btnLrcUploadPc.disabled = false;
+      if (typeof showToast === "function") {
+        showToast(res && res.ok
+          ? `✅ Letra guardada en servidor PC (${res.name})`
+          : `⚠️ No se pudo enviar la letra al servidor PC`);
+      }
+    });
+  }
+
+  function downloadLrcFile(song, lrcContent, suffix = "") {
+    if (!song || !lrcContent) return;
+    const base = sanitizeUploadSegment(`${song.title || "cancion"}${song.artist && !isGenericArtistName(song.artist) ? " - " + song.artist : ""}`);
+    const fileName = `${base || "letra"}${suffix}.lrc`;
+    const blob = new Blob([lrcContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+  }
+
+  if (btnExportLyrics) {
+    btnExportLyrics.addEventListener("click", () => {
+      const activeSong = currentQueue[currentSongIndex];
+      if (!activeSong || !currentRawLyricsText) return;
+      const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
+      if (trimActive && (trimStart > 0.1 || trimEnd > 0.1)) {
+        const exportCut = confirm(
+          `Esta canción tiene un recorte activo (${formatTrimTime(trimStart)} - ${trimEnd > 0 ? formatTrimTime(trimEnd) : "Fin"}).\n\n` +
+          `Pulsa ACEPTAR para exportar el .LRC adaptado al recorte (tiempos ajustados desde 00:00).\n` +
+          `Pulsa CANCELAR para exportar el .LRC original sin modificar.`
+        );
+        if (exportCut) {
+          const cutLrc = shiftLrcTimestamps(currentRawLyricsText, -trimStart, { filterToTrim: true, trimStart, trimEnd });
+          downloadLrcFile(activeSong, cutLrc, " (Recortada)");
+          return;
+        }
+      }
+      downloadLrcFile(activeSong, currentRawLyricsText);
+    });
+  }
+
+  if (btnOpenLyricsEditor && lyricsEditorModal) {
+    btnOpenLyricsEditor.addEventListener("click", () => {
+      const activeSong = currentQueue[currentSongIndex];
+      if (!activeSong) {
+        if (typeof showToast === "function") showToast("Reproduce o selecciona una canción primero ⚠️");
+        return;
+      }
+      if (lyricsEditorSongLabel) {
+        lyricsEditorSongLabel.textContent = `${activeSong.title || "Sin título"} — ${activeSong.artist || "Artista"}`;
+      }
+      if (lyricsEditorTextarea) {
+        lyricsEditorTextarea.value = currentRawLyricsText || "";
+      }
+      const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
+      const hasStartTrim = Boolean(trimActive && trimStart > 0.1);
+      if (lyricsEditorTrimOpt) lyricsEditorTrimOpt.classList.toggle("hidden", !hasStartTrim);
+      if (lyricsEditorShiftTrimChk) lyricsEditorShiftTrimChk.checked = false;
+      if (lyricsEditorTrimOptText && hasStartTrim) {
+        lyricsEditorTrimOptText.textContent = `Esta letra empieza en 0:00 del tema recortado (sumar +${trimStart.toFixed(1)}s del recorte inicial al guardar).`;
+      }
+      if (btnExportLyricsTrimmed) {
+        btnExportLyricsTrimmed.classList.toggle("hidden", !(trimActive && (trimStart > 0.1 || trimEnd > 0.1)));
+      }
+      lyricsEditorModal.classList.remove("hidden");
+    });
+  }
+
+  if (btnCloseLyricsEditor && lyricsEditorModal) {
+    btnCloseLyricsEditor.addEventListener("click", () => lyricsEditorModal.classList.add("hidden"));
+  }
+
+  if (btnSaveLyricsEditor && lyricsEditorTextarea) {
+    btnSaveLyricsEditor.addEventListener("click", async () => {
+      const activeSong = currentQueue[currentSongIndex];
+      if (!activeSong) return;
+      let text = lyricsEditorTextarea.value.trim();
+      if (!text) {
+        if (typeof showToast === "function") showToast("Escribe o pega la letra antes de guardar ⚠️");
+        return;
+      }
+      const { trimActive, trimStart } = getActiveSongTrimBounds(activeSong);
+      if (lyricsEditorShiftTrimChk && lyricsEditorShiftTrimChk.checked && trimActive && trimStart > 0.1) {
+        text = shiftLrcTimestamps(text, trimStart);
+      }
+      await saveAndRenderSongLyrics(activeSong, text, { markEdited: true });
+      if (lyricsEditorModal) lyricsEditorModal.classList.add("hidden");
+      if (typeof showToast === "function") showToast("Letra guardada correctamente 🎵💾");
+    });
+  }
+
+  if (btnExportLyricsTrimmed && lyricsEditorTextarea) {
+    btnExportLyricsTrimmed.addEventListener("click", () => {
+      const activeSong = currentQueue[currentSongIndex];
+      const text = lyricsEditorTextarea.value.trim() || currentRawLyricsText;
+      if (!activeSong || !text) return;
+      const { trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
+      const cutLrc = shiftLrcTimestamps(text, -trimStart, { filterToTrim: true, trimStart, trimEnd });
+      downloadLrcFile(activeSong, cutLrc, " (Recortada)");
+    });
+  }
+
+  if (btnDeleteLyrics) {
+    btnDeleteLyrics.addEventListener("click", async () => {
+      const activeSong = currentQueue[currentSongIndex];
+      if (!activeSong) return;
+      if (!confirm("¿Borrar la letra guardada de esta canción?")) return;
+      await musicDB.saveLyrics(activeSong.id, "");
+      currentRawLyricsText = "";
+      currentLyrics = [];
+      await loadLyricsForSong(activeSong.id);
+      if (lyricsEditorModal) lyricsEditorModal.classList.add("hidden");
+      if (typeof showToast === "function") showToast("Letra eliminada 🗑️");
+    });
+  }
 
   lrcFileInput.addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (file && currentSongIndex !== -1) {
       const text = await file.text();
-      const songId = currentQueue[currentSongIndex].id;
-      await musicDB.saveLyrics(songId, text);
-      parseAndRenderLyrics(text);
+      const activeSong = currentQueue[currentSongIndex];
+      await saveAndRenderSongLyrics(activeSong, text, { markEdited: true });
+      const { trimActive, trimStart } = getActiveSongTrimBounds(activeSong);
+      if (trimActive && trimStart > 0.1 && typeof showToast === "function") {
+        showToast(`Letra cargada. Recorte inicial (${trimStart.toFixed(1)}s) detectado: si va desfasada usa "+ Recorte" ✂️`);
+      }
+      lrcFileInput.value = "";
     }
   });
 
@@ -8156,78 +8995,125 @@ async function initSpotiLocalApp() {
 
   async function loadLyricsForSong(songId) {
     const text = await musicDB.getLyrics(songId);
-    if (text) {
+    if (text && String(text).trim()) {
       parseAndRenderLyrics(text);
     } else {
+      currentRawLyricsText = "";
       currentLyrics = [];
+      _lastActiveLyricIdx = -1;
       lyricsScrollBox.innerHTML = `
         <div class="lyrics-empty">
           <i class="fa-solid fa-music"></i>
           <p>Sin letras sincronizadas</p>
-          <small>Importa un archivo .lrc usando el botón superior.</small>
+          <small>Importa un archivo .lrc o pégala con "Editar / Pegar".</small>
         </div>
       `;
+      refreshLyricsSyncBar();
     }
   }
 
   function parseAndRenderLyrics(lrcText) {
-    const lines = lrcText.split("\n");
-    const regex = /\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)/;
-    currentLyrics = [];
+    currentRawLyricsText = String(lrcText || "");
+    _lastActiveLyricIdx = -1;
+    const parsed = parseLrcText(currentRawLyricsText);
+    currentLyrics = parsed.entries;
 
-    lines.forEach(line => {
-      const match = line.match(regex);
-      if (match) {
-        const min = parseInt(match[1]);
-        const sec = parseInt(match[2]);
-        const ms = parseInt(match[3]);
-        const time = min * 60 + sec + ms / 100;
-        const text = match[4].trim();
-        if (text) {
-          currentLyrics.push({ time, text });
-        }
-      }
-    });
+    const activeSong = currentQueue[currentSongIndex];
+    const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
 
     lyricsScrollBox.innerHTML = "";
+    if (parsed.isPlainText) {
+      const notice = document.createElement("div");
+      notice.style.cssText = "font-size:12px;color:var(--spotify-grey);background:rgba(255,255,255,0.06);padding:6px 12px;border-radius:999px;";
+      notice.textContent = "Letra sin marcas de tiempo (modo lectura)";
+      lyricsScrollBox.appendChild(notice);
+      parsed.plainLines.forEach((lineText) => {
+        const p = document.createElement("p");
+        p.className = "lyric-line plain-line";
+        p.textContent = lineText;
+        lyricsScrollBox.appendChild(p);
+      });
+      refreshLyricsSyncBar();
+      return;
+    }
+
     currentLyrics.forEach((item, idx) => {
       const p = document.createElement("p");
-      p.className = "lyric-line";
+      const isBeforeTrim = Boolean(trimActive && trimStart > 0.05 && item.time < trimStart - 0.05);
+      const isAfterTrim = Boolean(trimActive && trimEnd > 0.1 && item.time > trimEnd + 0.05);
+      const isTrimmedOut = isBeforeTrim || isAfterTrim;
+      p.className = `lyric-line${isTrimmedOut ? " trimmed-out" : ""}`;
       p.id = `lyric-line-${idx}`;
       p.textContent = item.text;
+      if (isTrimmedOut) {
+        p.title = "Fuera del rango recortado";
+      }
       p.addEventListener("click", () => {
-        if (usingNativePlayback && typeof window.SpotiLocalNativePlayer !== "undefined" && window.SpotiLocalNativePlayer.seekTo) {
-          window.SpotiLocalNativePlayer.seekTo(Math.round(item.time * 1000));
-        } else {
-          audioElement.currentTime = item.time;
+        const liveSong = currentQueue[currentSongIndex];
+        const liveBounds = getActiveSongTrimBounds(liveSong);
+        let targetAbsSec = item.time;
+        if (liveBounds.trimActive) {
+          if (liveBounds.trimStart > 0 && targetAbsSec < liveBounds.trimStart) {
+            targetAbsSec = liveBounds.trimStart;
+            if (typeof showToast === "function") {
+              showToast(`Línea anterior al recorte: saltando a ${formatTrimTime(liveBounds.trimStart)} ✂️`);
+            }
+          } else if (liveBounds.trimEnd > 0 && targetAbsSec >= liveBounds.trimEnd) {
+            targetAbsSec = Math.max(liveBounds.trimStart, liveBounds.trimEnd - 0.5);
+          }
         }
+
+        if (usingNativePlayback && typeof window.SpotiLocalNativePlayer !== "undefined" && window.SpotiLocalNativePlayer.seekTo) {
+          let clipStartSec = liveBounds.trimActive ? liveBounds.trimStart : 0;
+          try {
+            if (window.SpotiLocalNativePlayer.getState) {
+              const st = JSON.parse(window.SpotiLocalNativePlayer.getState() || "{}");
+              if (typeof st.clipStartMs === "number") clipStartSec = st.clipStartMs / 1000;
+            }
+          } catch (e) {}
+          const relMs = Math.max(0, Math.round((targetAbsSec - clipStartSec) * 1000));
+          window.SpotiLocalNativePlayer.seekTo(relMs);
+        } else {
+          audioElement.currentTime = targetAbsSec;
+        }
+        syncLyricsWithTime(targetAbsSec);
       });
       lyricsScrollBox.appendChild(p);
     });
+    refreshLyricsSyncBar();
   }
 
   function syncLyricsWithTime(curTime) {
     if (currentLyrics.length === 0) return;
+    const activeSong = currentQueue[currentSongIndex];
+    const { trimActive, trimStart, trimEnd } = getActiveSongTrimBounds(activeSong);
     let activeIdx = -1;
 
     for (let i = 0; i < currentLyrics.length; i++) {
-      if (curTime >= currentLyrics[i].time) {
+      const t = currentLyrics[i].time;
+      if (trimActive && trimStart > 0.05 && t < trimStart - 0.05) continue;
+      if (trimActive && trimEnd > 0.1 && t > trimEnd + 0.05) break;
+      if (curTime >= t) {
         activeIdx = i;
       } else {
         break;
       }
     }
 
-    if (activeIdx !== -1) {
-      document.querySelectorAll(".lyric-line").forEach((el, idx) => {
-        if (idx === activeIdx) {
-          el.classList.add("active");
+    if (activeIdx === _lastActiveLyricIdx) return;
+    _lastActiveLyricIdx = activeIdx;
+
+    const els = lyricsScrollBox ? lyricsScrollBox.querySelectorAll(".lyric-line") : [];
+    els.forEach((el, idx) => {
+      if (idx === activeIdx) {
+        el.classList.add("active");
+        if (typeof el.scrollIntoView === "function") {
           el.scrollIntoView({ behavior: "smooth", block: "center" });
-        } else {
-          el.classList.remove("active");
         }
-      });
-    }
+      } else {
+        el.classList.remove("active");
+      }
+    });
   }
 
   // --------------------------------------------------------------------------
