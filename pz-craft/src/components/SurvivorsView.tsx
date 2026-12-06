@@ -1,7 +1,26 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Eye, Lock, Plus, Skull, Trash2, UserCheck, Users } from 'lucide-react';
-import { createId, markSurvivorAsDead, normalizeName } from '../engine/craftGraph';
-import type { CharacterSkill, NotebookMeta, SkillBook, SurvivorCharacter } from '../types/models';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Lock,
+  Plus,
+  Skull,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import {
+  ALL_PZ_SKILL_NAMES,
+  getSkillLevelFromList,
+  PZ_SKILL_CATEGORIES,
+  setSkillLevelInList,
+  upsertCustomSkillInList,
+  type PzSkillDef,
+} from '../constants/pzSkills';
+import { markSurvivorAsDead, normalizeName } from '../engine/craftGraph';
+import { createId } from '../engine/craftGraph';
+import type { NotebookMeta, SkillBook, SurvivorCharacter } from '../types/models';
 
 interface SurvivorsViewProps {
   activeNotebook: NotebookMeta;
@@ -20,18 +39,19 @@ export function SurvivorsView({
   currentOwnerUid,
   currentOwnerName,
   characters,
-  skillBooks,
+  skillBooks: _skillBooks,
   onSaveCharacter,
   onDeleteCharacter,
 }: SurvivorsViewProps) {
-  // Lista única de miembros (incluyendo miembros del cuaderno + autores de personajes históricos)
   const members = useMemo(() => {
     const map = new Map<string, string>();
     map.set(currentOwnerUid, currentOwnerName);
 
     if (activeNotebook.mode === 'cloud') {
       for (const uid of activeNotebook.memberUids ?? []) {
-        const label = activeNotebook.memberNames?.[uid] || (uid === currentOwnerUid ? currentOwnerName : 'Miembro Coop');
+        const label =
+          activeNotebook.memberNames?.[uid] ||
+          (uid === currentOwnerUid ? currentOwnerName : 'Miembro Coop');
         map.set(uid, label);
       }
     }
@@ -77,9 +97,9 @@ export function SurvivorsView({
   const [newNotes, setNewNotes] = useState('');
   const [creatingChar, setCreatingChar] = useState(false);
 
-  // Add skill to current alive character
-  const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillLevel, setNewSkillLevel] = useState('1');
+  // Custom extra skill (mods)
+  const [customSkillName, setCustomSkillName] = useState('');
+  const [customSkillLevel, setCustomSkillLevel] = useState('1');
 
   // Kill confirmation state
   const [killModalOpen, setKillModalOpen] = useState(false);
@@ -87,17 +107,17 @@ export function SurvivorsView({
   const [causeInput, setCauseInput] = useState('');
   const [killError, setKillError] = useState('');
 
-  // Skill name suggestions from existing skillBooks & existing characters (no spoilers!)
-  const knownSkillNames = useMemo(() => {
-    const set = new Set<string>();
-    for (const b of skillBooks) set.add(b.skillName);
-    for (const ch of characters) {
-      for (const s of ch.skills) {
-        if (s.name) set.add(s.name);
-      }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [skillBooks, characters]);
+  // Custom skills present on current alive character that aren't in standard PZ catalog
+  const customSkills = useMemo(() => {
+    if (!currentAlive) return [];
+    const standardNames = new Set(ALL_PZ_SKILL_NAMES.map((n) => normalizeName(n)));
+    const standardEs = new Set(
+      PZ_SKILL_CATEGORIES.flatMap((c) => c.skills.map((s) => normalizeName(s.esName)))
+    );
+    return currentAlive.skills.filter(
+      (s) => !standardNames.has(normalizeName(s.name)) && !standardEs.has(normalizeName(s.name))
+    );
+  }, [currentAlive]);
 
   async function handleCreateCharacter(e: FormEvent) {
     e.preventDefault();
@@ -130,49 +150,32 @@ export function SurvivorsView({
     }
   }
 
-  async function handleAddSkill(e: FormEvent, presetName?: string) {
-    e.preventDefault();
+  async function handleSetCatalogSkillLevel(def: PzSkillDef, nextLevel: number) {
     if (!isOwnMember || !currentAlive) return;
-    const clean = (presetName ?? newSkillName).trim();
-    if (!clean) return;
-
-    const norm = normalizeName(clean);
-    const exists = currentAlive.skills.some((s) => normalizeName(s.name) === norm);
-    if (exists) {
-      setNewSkillName('');
-      return;
-    }
-
-    const lvl = Math.max(0, Math.min(10, Math.floor(Number(newSkillLevel) || 0)));
-    const nextSkill: CharacterSkill = {
-      id: createId('skl'),
-      name: clean,
-      level: presetName ? 1 : lvl,
-    };
-
     await onSaveCharacter({
       ...currentAlive,
-      skills: [...currentAlive.skills, nextSkill],
+      skills: setSkillLevelInList(currentAlive.skills, def, nextLevel),
       updatedAt: Date.now(),
     });
-    if (!presetName) {
-      setNewSkillName('');
-      setNewSkillLevel('1');
-    }
   }
 
-  async function handleSetSkillLevel(skillId: string, level: number) {
-    if (!isOwnMember || !currentAlive) return;
+  async function handleAddCustomSkill(e: FormEvent) {
+    e.preventDefault();
+    if (!isOwnMember || !currentAlive || !customSkillName.trim()) return;
     await onSaveCharacter({
       ...currentAlive,
-      skills: currentAlive.skills.map((s) =>
-        s.id === skillId ? { ...s, level: Math.max(0, Math.min(10, level)) } : s
+      skills: upsertCustomSkillInList(
+        currentAlive.skills,
+        customSkillName,
+        Number(customSkillLevel) || 0
       ),
       updatedAt: Date.now(),
     });
+    setCustomSkillName('');
+    setCustomSkillLevel('1');
   }
 
-  async function handleRemoveSkill(skillId: string) {
+  async function handleRemoveCustomSkill(skillId: string) {
     if (!isOwnMember || !currentAlive) return;
     await onSaveCharacter({
       ...currentAlive,
@@ -344,7 +347,6 @@ export function SurvivorsView({
                 )}
               </div>
 
-              {/* Confirmación obligatoria con tiempo de supervivencia */}
               {isOwnMember && killModalOpen && (
                 <form
                   onSubmit={(e) => void handleConfirmDeath(e)}
@@ -400,141 +402,196 @@ export function SurvivorsView({
               )}
             </div>
 
-            {/* Habilidades del personaje actual */}
-            <div className="section-box" style={{ marginBottom: 0 }}>
-              <div className="section-label" style={{ color: 'var(--amber)' }}>
-                Habilidades ({currentAlive.skills.length})
-              </div>
+            {/* Cuadro completo de habilidades estilo Project Zomboid */}
+            <div className="pz-skills-grid">
+              {PZ_SKILL_CATEGORIES.map((category) => (
+                <div key={category.id} className="pz-skill-category">
+                  <div className="pz-skill-cat-header">{category.label}</div>
+                  <div>
+                    {category.skills.map((skillDef) => {
+                      const level = getSkillLevelFromList(currentAlive.skills, skillDef);
+                      return (
+                        <div key={skillDef.key} className="pz-skill-row">
+                          <div className="pz-skill-label">
+                            <span>{skillDef.name}</span>
+                            <small>{skillDef.esName}</small>
+                          </div>
 
-              {currentAlive.skills.length === 0 ? (
-                <div className="dim" style={{ marginBottom: isOwnMember ? 10 : 0 }}>
-                  Sin habilidades registradas todavía.
+                          <div className="pz-skill-controls">
+                            <div className="pz-pip-bar" aria-label={`${skillDef.name} nivel ${level}`}>
+                              {LEVELS.map((lvl) => (
+                                <button
+                                  key={lvl}
+                                  type="button"
+                                  disabled={!isOwnMember}
+                                  className={`pz-pip ${lvl <= level ? 'filled' : ''}`}
+                                  title={`${skillDef.name}: Nivel ${lvl}`}
+                                  onClick={() =>
+                                    void handleSetCatalogSkillLevel(
+                                      skillDef,
+                                      level === lvl ? lvl - 1 : lvl
+                                    )
+                                  }
+                                />
+                              ))}
+                            </div>
+
+                            {isOwnMember && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="pz-arrow-btn"
+                                  disabled={level <= 0}
+                                  aria-label={`Bajar ${skillDef.name}`}
+                                  title={`Bajar ${skillDef.name}`}
+                                  onClick={() =>
+                                    void handleSetCatalogSkillLevel(skillDef, level - 1)
+                                  }
+                                >
+                                  <ChevronDown size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pz-arrow-btn"
+                                  disabled={level >= 10}
+                                  aria-label={`Subir ${skillDef.name}`}
+                                  title={`Subir ${skillDef.name}`}
+                                  onClick={() =>
+                                    void handleSetCatalogSkillLevel(skillDef, level + 1)
+                                  }
+                                >
+                                  <ChevronUp size={13} />
+                                </button>
+                              </>
+                            )}
+
+                            <span className="pz-level-num">{level}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: isOwnMember ? 12 : 0 }}>
-                  {currentAlive.skills.map((sk) => (
-                    <div
-                      key={sk.id}
-                      style={{
-                        padding: '8px 10px',
-                        borderRadius: 6,
-                        background: 'var(--bg-root)',
-                        border: '1px solid var(--border)',
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                      }}
-                    >
-                      <div className="inline-row">
-                        <strong style={{ minWidth: 130 }}>{sk.name}</strong>
-                        <span className="qty-pill">Nv. {sk.level}/10</span>
-                      </div>
+              ))}
+            </div>
 
-                      <div className="inline-row" style={{ gap: 4 }}>
-                        {LEVELS.map((lvl) => {
-                          const filled = lvl <= sk.level;
-                          return (
-                            <button
-                              key={lvl}
-                              type="button"
-                              disabled={!isOwnMember}
-                              title={`Nivel ${lvl}`}
-                              onClick={() =>
-                                void handleSetSkillLevel(
-                                  sk.id,
-                                  sk.level === lvl ? lvl - 1 : lvl
-                                )
-                              }
-                              style={{
-                                width: 18,
-                                height: 18,
-                                borderRadius: 3,
-                                border: `1px solid ${
-                                  filled ? 'var(--amber)' : 'var(--border-strong)'
-                                }`,
-                                background: filled ? '#d97706' : 'var(--bg-elevated)',
-                                cursor: isOwnMember ? 'pointer' : 'default',
-                                padding: 0,
-                              }}
-                            />
-                          );
-                        })}
-                        {isOwnMember && (
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            style={{ padding: '2px 6px', marginLeft: 4 }}
-                            onClick={() => void handleRemoveSkill(sk.id)}
-                            title="Quitar habilidad"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
+            {/* Habilidades extra (mods) si existieran o si el dueño quiere añadir una */}
+            {(customSkills.length > 0 || isOwnMember) && (
+              <div className="section-box" style={{ marginBottom: 0 }}>
+                <div className="section-label">Habilidades personalizadas / Mods (opcional)</div>
+                {customSkills.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+                    {customSkills.map((sk) => (
+                      <div key={sk.id} className="pz-skill-row" style={{ background: 'var(--bg-root)', borderRadius: 6 }}>
+                        <div className="pz-skill-label">
+                          <span>{sk.name}</span>
+                        </div>
+                        <div className="pz-skill-controls">
+                          <div className="pz-pip-bar">
+                            {LEVELS.map((lvl) => (
+                              <button
+                                key={lvl}
+                                type="button"
+                                disabled={!isOwnMember}
+                                className={`pz-pip ${lvl <= sk.level ? 'filled' : ''}`}
+                                onClick={() =>
+                                  void onSaveCharacter({
+                                    ...currentAlive,
+                                    skills: upsertCustomSkillInList(
+                                      currentAlive.skills,
+                                      sk.name,
+                                      sk.level === lvl ? lvl - 1 : lvl
+                                    ),
+                                    updatedAt: Date.now(),
+                                  })
+                                }
+                              />
+                            ))}
+                          </div>
+                          {isOwnMember && (
+                            <>
+                              <button
+                                type="button"
+                                className="pz-arrow-btn"
+                                disabled={sk.level <= 0}
+                                onClick={() =>
+                                  void onSaveCharacter({
+                                    ...currentAlive,
+                                    skills: upsertCustomSkillInList(
+                                      currentAlive.skills,
+                                      sk.name,
+                                      sk.level - 1
+                                    ),
+                                    updatedAt: Date.now(),
+                                  })
+                                }
+                              >
+                                <ChevronDown size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="pz-arrow-btn"
+                                disabled={sk.level >= 10}
+                                onClick={() =>
+                                  void onSaveCharacter({
+                                    ...currentAlive,
+                                    skills: upsertCustomSkillInList(
+                                      currentAlive.skills,
+                                      sk.name,
+                                      sk.level + 1
+                                    ),
+                                    updatedAt: Date.now(),
+                                  })
+                                }
+                              >
+                                <ChevronUp size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                style={{ padding: '2px 5px' }}
+                                onClick={() => void handleRemoveCustomSkill(sk.id)}
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </>
+                          )}
+                          <span className="pz-level-num">{sk.level}</span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
 
-              {isOwnMember && (
-                <form
-                  onSubmit={(e) => void handleAddSkill(e)}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-                >
-                  <div className="inline-row">
+                {isOwnMember && (
+                  <form onSubmit={(e) => void handleAddCustomSkill(e)} className="inline-row">
                     <input
                       className="input"
                       style={{ flex: 1 }}
-                      value={newSkillName}
-                      onChange={(e) => setNewSkillName(e.target.value)}
-                      placeholder="Añadir habilidad (ej. Carpentry, Mechanics, Aiming...)"
+                      value={customSkillName}
+                      onChange={(e) => setCustomSkillName(e.target.value)}
+                      placeholder="Añadir habilidad extra de mod (si usáis mods)..."
                     />
                     <input
                       className="input"
-                      style={{ width: 68 }}
+                      style={{ width: 64 }}
                       type="number"
                       min={0}
                       max={10}
-                      value={newSkillLevel}
-                      onChange={(e) => setNewSkillLevel(e.target.value)}
-                      title="Nivel inicial (0-10)"
+                      value={customSkillLevel}
+                      onChange={(e) => setCustomSkillLevel(e.target.value)}
                     />
                     <button
                       type="submit"
-                      className="btn btn-lime btn-sm"
-                      disabled={!newSkillName.trim()}
+                      className="btn btn-sm"
+                      disabled={!customSkillName.trim()}
                     >
-                      <Plus size={14} /> Añadir
+                      <Plus size={13} /> Añadir
                     </button>
-                  </div>
-
-                  {knownSkillNames.length > 0 && (
-                    <div className="badge-row">
-                      {knownSkillNames
-                        .filter(
-                          (n) =>
-                            !currentAlive.skills.some(
-                              (s) => normalizeName(s.name) === normalizeName(n)
-                            )
-                        )
-                        .slice(0, 8)
-                        .map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            className="chip-btn"
-                            onClick={(e) => void handleAddSkill(e, n)}
-                          >
-                            + {n}
-                          </button>
-                        ))}
-                    </div>
-                  )}
-                </form>
-              )}
-            </div>
+                  </form>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -552,51 +609,54 @@ export function SurvivorsView({
           <div className="dim">Todavía no hay personajes fallecidos registrados.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {pastDead.map((dead) => (
-              <div
-                key={dead.id}
-                className="section-box"
-                style={{ marginBottom: 0, borderColor: 'rgba(251, 113, 133, 0.35)' }}
-              >
-                <div className="list-card-top" style={{ marginBottom: 6 }}>
-                  <div className="inline-row">
-                    <span className="badge badge-rose">Muerto</span>
-                    <strong>{dead.name}</strong>
-                    {dead.occupation && <span className="badge">{dead.occupation}</span>}
-                    <span className="badge badge-amber">
-                      Supervivencia: {dead.survivalTime}
-                    </span>
+            {pastDead.map((dead) => {
+              const reachedSkills = dead.skills.filter((s) => s.level > 0);
+              return (
+                <div
+                  key={dead.id}
+                  className="section-box"
+                  style={{ marginBottom: 0, borderColor: 'rgba(251, 113, 133, 0.35)' }}
+                >
+                  <div className="list-card-top" style={{ marginBottom: 6 }}>
+                    <div className="inline-row">
+                      <span className="badge badge-rose">Muerto</span>
+                      <strong>{dead.name}</strong>
+                      {dead.occupation && <span className="badge">{dead.occupation}</span>}
+                      <span className="badge badge-amber">
+                        Supervivencia: {dead.survivalTime}
+                      </span>
+                    </div>
+                    {isOwnMember && (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        style={{ padding: '2px 6px' }}
+                        title="Borrar del historial"
+                        onClick={() => void onDeleteCharacter(dead.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
                   </div>
-                  {isOwnMember && (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      style={{ padding: '2px 6px' }}
-                      title="Borrar del historial"
-                      onClick={() => void onDeleteCharacter(dead.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+
+                  {dead.causeOfDeath && (
+                    <div className="dim" style={{ marginBottom: 6 }}>
+                      Causa: {dead.causeOfDeath}
+                    </div>
+                  )}
+
+                  {reachedSkills.length > 0 && (
+                    <div className="badge-row">
+                      {reachedSkills.map((s) => (
+                        <span key={s.id} className="badge">
+                          {s.name}: Nv. {s.level}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
-
-                {dead.causeOfDeath && (
-                  <div className="dim" style={{ marginBottom: 6 }}>
-                    Causa: {dead.causeOfDeath}
-                  </div>
-                )}
-
-                {dead.skills.length > 0 && (
-                  <div className="badge-row">
-                    {dead.skills.map((s) => (
-                      <span key={s.id} className="badge">
-                        {s.name}: Nv. {s.level}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

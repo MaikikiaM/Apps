@@ -1633,3 +1633,18 @@ SESIÓN: 06/12/2026 - OBJETIVOS, STOCK EN BASE, LIBROS DE HABILIDADES Y SUPERVIV
   * `npm.cmd run build`: `tsc -b && vite build` limpio.
   * Prueba E2E en navegador real (`http://localhost:4173`): verificados insignia y changelog `v1.6.0`, creación multi-ingrediente, colapso/búsqueda/deshacer en mapa, actualización de stock reflejada en verde `4/4` y `1/1` en nodos, libros de habilidades `Vol. 1` y `Vol. 3`, objetivos `2/2 listos`, y ciclo completo de `Supervivientes` (niveles, bloqueo de muerte sin tiempo de supervivencia, archivo en `Personajes pasados` y creación de nuevo personaje), con 0 errores de consola/red.
   * Desplegado Hosting y Firestore Rules en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - CUADRO COMPLETO DE HABILIDADES ESTILO PROJECT ZOMBOID (PZ-CRAFT v1.7.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 13:08]: "de donde has sacado el segundo usuario? ya lo veo en personajes pero no sabia que habia entrado ya"
+  * [06/12/2026 13:09]: "y tu no sabes quién es?"
+  * [06/12/2026 13:47]: "igual lo de las habilidades deberia completarse y ya. Que te ponga todas las que hay en el zomboid con mas o menos la misma interfaz del zomboid pero que haya unas flechitas para subir o bajar las habilidades"
+- Cambios Implementados:
+  * `pz-craft/src/constants/pzSkills.ts` y `pz-craft/src/constants/pzSkills.test.ts`: Catálogo completo de las 35 habilidades de Project Zomboid (Build 41/42) organizadas en las 6 categorías oficiales (`Pasivas`, `Agilidad`, `Combate`, `Artesanía`, `Armas de fuego` y `Supervivencia`).
+  * `pz-craft/src/components/SurvivorsView.tsx` y `pz-craft/src/styles.css`: Matriz visual estilo Project Zomboid con barras de 10 casillas doradas clicables y flechas ▼ / ▲ para subir/bajar cada habilidad (manteniendo solo lectura para otros miembros Coop y soporte opcional de mods).
+  * `pz-craft/package.json` (`1.7.0`) y `pz-craft/src/constants/changelog.ts`: Añadida entrada `1.7.0`.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
