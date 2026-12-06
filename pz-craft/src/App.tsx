@@ -1286,6 +1286,10 @@ export function App() {
           onClose={() => setRecipeModalState({ open: false })}
         />
       )}
+
+      <div className="app-version-corner" aria-label="Versión de la aplicación">
+        v{__APP_VERSION__}
+      </div>
     </div>
   );
 }

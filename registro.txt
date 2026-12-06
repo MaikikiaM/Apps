@@ -1579,3 +1579,14 @@ SESIÓN: 06/12/2026 - CREADOR UNIFICADO MULTI-INGREDIENTE, INSPECTOR LATERAL Y A
   * `npm.cmd run build`: `tsc -b && vite build` limpio.
   * Prueba E2E en navegador real (`http://localhost:4173`): verificado flujo completo de `Primitive Forge` (3 ingredientes) -> sub-ramas de `Bucket of Clay` (`Clay`, `Bucket`) y `Stone Anvil` (`Stone`, `Chisel`) -> `Red completa` (8 nodos) -> árbol recursivo `Recetas` -> cambio entre `Local 1` y `Local 2` -> desconexión de rama, con 0 errores de consola/red y 0 solapamientos visuales.
   * Desplegado en Firebase Hosting (`https://project-zomboid-7812f.web.app`).
+
+================================================================================
+SESIÓN: 06/12/2026 - INDICADOR DE VERSIÓN EN ESQUINA (PZ-CRAFT v1.5.1)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 02:03]: "hay que poner en alguna esquina la version de app que es"
+- Cambios Implementados:
+  * `pz-craft/package.json` (`1.5.1`), `pz-craft/vite.config.ts` (`__APP_VERSION__`), `pz-craft/src/vite-env.d.ts`, `pz-craft/src/styles.css` y `pz-craft/src/App.tsx`: Añadida insignia fija `v1.5.1` en la esquina inferior derecha sincronizada automáticamente con `package.json`.
+- Verificación:
+  * `npm.cmd test`: 11/11 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
