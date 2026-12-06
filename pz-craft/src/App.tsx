@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   BookOpen,
@@ -182,6 +182,11 @@ export function App() {
   const items = isCloudMode ? cloudItems : localState.items;
   const recipes = isCloudMode ? cloudRecipes : localState.recipes;
 
+  const itemsRef = useRef<Item[]>(items);
+  itemsRef.current = items;
+  const recipesRef = useRef<Recipe[]>(recipes);
+  recipesRef.current = recipes;
+
   const itemMap = useMemo(() => getItemMap(items), [items]);
 
   // Keep selected recipe/item valid
@@ -252,33 +257,29 @@ export function App() {
       createdBy: item.createdBy ?? user?.uid,
     };
 
+    itemsRef.current = (() => {
+      const exists = itemsRef.current.some((i) => i.id === withAuthor.id);
+      return exists
+        ? itemsRef.current.map((i) => (i.id === withAuthor.id ? withAuthor : i))
+        : [...itemsRef.current, withAuthor].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    })();
+
     if (isCloudMode) {
-      setCloudItems((prev) => {
-        const exists = prev.some((i) => i.id === withAuthor.id);
-        return exists
-          ? prev.map((i) => (i.id === withAuthor.id ? withAuthor : i))
-          : [...prev, withAuthor].sort((a, b) => a.name.localeCompare(b.name, 'es'));
-      });
+      setCloudItems(itemsRef.current);
       await saveCloudItem(activeNotebook.id, withAuthor);
     } else {
-      setLocalState((prev) => {
-        const exists = prev.items.some((i) => i.id === withAuthor.id);
-        const nextItems = exists
-          ? prev.items.map((i) => (i.id === withAuthor.id ? withAuthor : i))
-          : [...prev.items, withAuthor].sort((a, b) => a.name.localeCompare(b.name, 'es'));
-        return {
-          ...prev,
-          meta: { ...prev.meta, updatedAt: Date.now() },
-          items: nextItems,
-        };
-      });
+      setLocalState((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, updatedAt: Date.now() },
+        items: itemsRef.current,
+      }));
     }
     setSelectedItemId(withAuthor.id);
   }
 
   async function handleQuickCreateItem(rawName: string): Promise<Item> {
     const norm = normalizeName(rawName);
-    const existing = items.find((i) => i.normalizedName === norm);
+    const existing = itemsRef.current.find((i) => i.normalizedName === norm);
     if (existing) return existing;
 
     const now = Date.now();
@@ -317,26 +318,22 @@ export function App() {
       createdBy: recipe.createdBy ?? user?.uid,
     };
 
+    recipesRef.current = (() => {
+      const exists = recipesRef.current.some((r) => r.id === withAuthor.id);
+      return exists
+        ? recipesRef.current.map((r) => (r.id === withAuthor.id ? withAuthor : r))
+        : [withAuthor, ...recipesRef.current];
+    })();
+
     if (isCloudMode) {
-      setCloudRecipes((prev) => {
-        const exists = prev.some((r) => r.id === withAuthor.id);
-        return exists
-          ? prev.map((r) => (r.id === withAuthor.id ? withAuthor : r))
-          : [withAuthor, ...prev];
-      });
+      setCloudRecipes(recipesRef.current);
       await saveCloudRecipe(activeNotebook.id, withAuthor);
     } else {
-      setLocalState((prev) => {
-        const exists = prev.recipes.some((r) => r.id === withAuthor.id);
-        const nextRecipes = exists
-          ? prev.recipes.map((r) => (r.id === withAuthor.id ? withAuthor : r))
-          : [withAuthor, ...prev.recipes];
-        return {
-          ...prev,
-          meta: { ...prev.meta, updatedAt: Date.now() },
-          recipes: nextRecipes,
-        };
-      });
+      setLocalState((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, updatedAt: Date.now() },
+        recipes: recipesRef.current,
+      }));
     }
     setSelectedRecipeId(withAuthor.id);
   }
@@ -349,8 +346,8 @@ export function App() {
     role: IngredientRole;
     purposeNote: string;
   }) {
-    const existingRec = getRecipesProducingItem(recipes, params.parentItemId)[0];
-    const parentItem = items.find((i) => i.id === params.parentItemId);
+    const existingRec = getRecipesProducingItem(recipesRef.current, params.parentItemId)[0];
+    const parentItem = itemsRef.current.find((i) => i.id === params.parentItemId);
     const now = Date.now();
     const newIng = {
       id: createId('ing'),
@@ -393,7 +390,7 @@ export function App() {
     outputPurpose: string;
   }): Promise<string> {
     const rootItem = await handleQuickCreateItem(params.name);
-    const existingRec = getRecipesProducingItem(recipes, rootItem.id)[0];
+    const existingRec = getRecipesProducingItem(recipesRef.current, rootItem.id)[0];
     const now = Date.now();
     if (!existingRec) {
       await handleSaveRecipe({

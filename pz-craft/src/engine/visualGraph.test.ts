@@ -92,6 +92,14 @@ describe('buildVisualGraph', () => {
     expect(graph.nodes).toHaveLength(5);
     expect(graph.edges).toHaveLength(5);
 
+    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    const forgeNode = nodeById.get('forge')!;
+    const bucketNode = nodeById.get('bucket')!;
+    const anvilNode = nodeById.get('anvil')!;
+    // El nodo raíz en columna 0 (1 nodo) queda centrado verticalmente frente a columnas de 2 nodos
+    expect(forgeNode.y).toBeGreaterThan(Math.min(bucketNode.y, anvilNode.y));
+    expect(forgeNode.y).toBeLessThan(Math.max(bucketNode.y, anvilNode.y));
+
     const depthById = new Map(graph.nodes.map((n) => [n.id, n.depth]));
     expect(depthById.get('forge')).toBe(0);
     expect(depthById.get('bucket')).toBe(1);

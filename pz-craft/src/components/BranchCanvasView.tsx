@@ -433,132 +433,6 @@ export function BranchCanvasView({
         </div>
       </div>
 
-      {/* Constructor rápido inline sobre el nodo elegido */}
-      {branchingFromItemId && branchingParentNode && (
-        <div
-          className="panel"
-          style={{
-            borderColor: 'var(--lime)',
-            background: 'rgba(20, 30, 24, 0.96)',
-          }}
-        >
-          <div className="panel-header" style={{ marginBottom: 8 }}>
-            <div className="inline-row">
-              <span className="badge badge-lime">Ramificando desde</span>
-              <strong>{branchingParentNode.item.name}</strong>
-              <span className="dim">
-                (añade varios ingredientes seguidos sin cerrar este panel)
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setBranchingFromItemId(null)}
-            >
-              <X size={14} /> Cerrar
-            </button>
-          </div>
-
-          <form onSubmit={(e) => void handleSubmitBranch(e)} className="form-grid">
-            {!branchingParentNode.activeRecipe && (
-              <div className="form-field">
-                <label className="field-label">
-                  Categoría de {branchingParentNode.item.name}
-                </label>
-                <select
-                  className="select"
-                  value={branchParentCategory}
-                  onChange={(e) => setBranchParentCategory(e.target.value)}
-                >
-                  {RECIPE_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="form-field">
-              <label className="field-label">
-                Ingrediente / Rama hija (escribe nuevo o elige uno existente)
-              </label>
-              <input
-                className="input"
-                value={ingQuery}
-                onChange={(e) => setIngQuery(e.target.value)}
-                placeholder="Ej. Bucket of Clay / Stone Anvil..."
-                autoFocus
-              />
-            </div>
-
-            <div className="form-field">
-              <label className="field-label">Tipo y cantidad</label>
-              <div className="inline-row">
-                <select
-                  className="select"
-                  style={{ flex: 1 }}
-                  value={ingRole}
-                  onChange={(e) => setIngRole(e.target.value as IngredientRole)}
-                >
-                  <option value="consumable">Consumible (se gasta)</option>
-                  <option value="tool">Herramienta (no se gasta)</option>
-                </select>
-                <input
-                  className="input"
-                  style={{ width: 80 }}
-                  type="number"
-                  min={1}
-                  value={ingQty}
-                  onChange={(e) => setIngQty(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="form-field full">
-              <label className="field-label">¿Para qué sirve este input aquí? (opcional)</label>
-              <div className="inline-row">
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  value={ingPurpose}
-                  onChange={(e) => setIngPurpose(e.target.value)}
-                  placeholder="Ej. Molde para fundición / Herramienta para tallar..."
-                />
-                <button
-                  type="submit"
-                  className="btn btn-lime"
-                  disabled={!ingQuery.trim() || submittingBranch}
-                >
-                  <Plus size={15} /> Añadir rama
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {matchingExistingIngredients.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <span className="dim">
-                Conectar con nodo ya existente (arrastrará automáticamente sus sub-ramas):{' '}
-              </span>
-              <div className="badge-row" style={{ marginTop: 4 }}>
-                {matchingExistingIngredients.map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    className="chip-btn"
-                    onClick={(e) => void handleSubmitBranch(e, it)}
-                  >
-                    <Link2 size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                    {it.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Panel para conectar una rama existente como input de otra receta/rama */}
       {connectingFromItemId && connectingSourceNode && (
         <div
@@ -843,15 +717,15 @@ export function BranchCanvasView({
           <div
             className="branch-canvas-stage"
             style={{
-              width: graph.width * zoom,
-              height: graph.height * zoom,
+              width: (graph.width + (branchingParentNode ? 340 : 0)) * zoom,
+              height: (graph.height + (branchingParentNode ? 200 : 0)) * zoom,
             }}
           >
             <div
               style={{
                 position: 'relative',
-                width: graph.width,
-                height: graph.height,
+                width: graph.width + (branchingParentNode ? 340 : 0),
+                height: graph.height + (branchingParentNode ? 200 : 0),
                 transform: `scale(${zoom})`,
                 transformOrigin: 'top left',
               }}
@@ -963,6 +837,18 @@ export function BranchCanvasView({
                     }}
                     onClick={() => setSelectedNodeId(node.id)}
                   >
+                    <button
+                      type="button"
+                      className="node-add-handle"
+                      title="Añadir ingrediente / rama aquí (+)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBranchComposer(node);
+                      }}
+                    >
+                      <Plus size={15} />
+                    </button>
+
                     <div className="list-card-top" style={{ gap: 4 }}>
                       <span
                         className="badge"
@@ -1133,6 +1019,123 @@ export function BranchCanvasView({
                   </div>
                 );
               })}
+
+              {/* Popover "+" directo junto al nodo para encadenar ingredientes con Enter */}
+              {branchingFromItemId && branchingParentNode && (
+                <div
+                  className="node-quick-popover"
+                  style={{
+                    left: branchingParentNode.x + GRAPH_NODE_WIDTH + 22,
+                    top: Math.max(12, branchingParentNode.y - 8),
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="panel-header" style={{ marginBottom: 6 }}>
+                    <span className="badge badge-lime">
+                      + Rama en {branchingParentNode.item.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: '2px 6px' }}
+                      onClick={() => setBranchingFromItemId(null)}
+                      aria-label="Cerrar"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => void handleSubmitBranch(e)}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  >
+                    {!branchingParentNode.activeRecipe && (
+                      <select
+                        className="select"
+                        style={{ padding: '5px 8px', fontSize: '0.8rem' }}
+                        value={branchParentCategory}
+                        onChange={(e) => setBranchParentCategory(e.target.value)}
+                      >
+                        {RECIPE_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            Categoría: {c}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="inline-row" style={{ gap: 6 }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, padding: '6px 8px', fontSize: '0.84rem' }}
+                        value={ingQuery}
+                        onChange={(e) => setIngQuery(e.target.value)}
+                        placeholder="Ingrediente + Enter..."
+                        autoFocus
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-lime btn-sm"
+                        disabled={!ingQuery.trim() || submittingBranch}
+                        title="Añadir rama"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+
+                    <div className="inline-row" style={{ gap: 6 }}>
+                      <input
+                        className="input"
+                        style={{ width: 58, padding: '4px 6px', fontSize: '0.78rem' }}
+                        type="number"
+                        min={1}
+                        value={ingQty}
+                        onChange={(e) => setIngQty(e.target.value)}
+                        title="Cantidad"
+                      />
+                      <select
+                        className="select"
+                        style={{ flex: 1, padding: '4px 6px', fontSize: '0.78rem' }}
+                        value={ingRole}
+                        onChange={(e) => setIngRole(e.target.value as IngredientRole)}
+                      >
+                        <option value="consumable">Consumible</option>
+                        <option value="tool">Herramienta</option>
+                      </select>
+                    </div>
+
+                    <input
+                      className="input"
+                      style={{ padding: '4px 7px', fontSize: '0.77rem' }}
+                      value={ingPurpose}
+                      onChange={(e) => setIngPurpose(e.target.value)}
+                      placeholder="¿Para qué sirve este input? (opcional)"
+                    />
+                  </form>
+
+                  {matchingExistingIngredients.length > 0 && (
+                    <div style={{ marginTop: 6 }}>
+                      <div className="dim" style={{ fontSize: '0.71rem', marginBottom: 3 }}>
+                        Conectar existente:
+                      </div>
+                      <div className="badge-row">
+                        {matchingExistingIngredients.slice(0, 5).map((it) => (
+                          <button
+                            key={it.id}
+                            type="button"
+                            className="chip-btn"
+                            onClick={(e) => void handleSubmitBranch(e, it)}
+                          >
+                            <Link2 size={10} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                            {it.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -237,14 +237,21 @@ export function buildVisualGraph(options: BuildVisualGraphOptions): VisualGraphR
   const nodes: VisualGraphNode[] = [];
   let maxX = 0;
   let maxY = 0;
+  const maxColSize = Math.max(1, ...sortedDepths.map((d) => columns.get(d)!.length));
+  const maxColHeight =
+    maxColSize * GRAPH_NODE_HEIGHT + Math.max(0, maxColSize - 1) * GRAPH_ROW_GAP;
 
   for (const d of sortedDepths) {
     const colIds = columns.get(d)!;
+    const colHeight =
+      colIds.length * GRAPH_NODE_HEIGHT + Math.max(0, colIds.length - 1) * GRAPH_ROW_GAP;
+    const offsetY = Math.max(0, Math.round((maxColHeight - colHeight) / 2));
+
     colIds.forEach((id, rowIdx) => {
       const item = itemMap.get(id)!;
       const { active, available } = pickActiveRecipe(id);
       const x = GRAPH_PADDING + d * (GRAPH_NODE_WIDTH + GRAPH_COL_GAP);
-      const y = GRAPH_PADDING + rowIdx * (GRAPH_NODE_HEIGHT + GRAPH_ROW_GAP);
+      const y = GRAPH_PADDING + offsetY + rowIdx * (GRAPH_NODE_HEIGHT + GRAPH_ROW_GAP);
       maxX = Math.max(maxX, x + GRAPH_NODE_WIDTH + GRAPH_PADDING);
       maxY = Math.max(maxY, y + GRAPH_NODE_HEIGHT + GRAPH_PADDING);
 

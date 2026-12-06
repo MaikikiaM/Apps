@@ -1538,3 +1538,16 @@ SESIÓN: 06/12/2026 - PERSISTENCIA DE CUADERNO COOP AL RECARGAR Y LIMPIEZA FIRES
 - Verificación:
   * `npm.cmd test`: 8/8 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - POPOVER DIRECTO "+" EN NODOS Y CENTRADO MULTI-RAMA (v1.3.0)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 01:02]: "y las ramas se estan teniendo en cuenta para todo el tema de que pueden salir 3 ramas como ingredientes de un mismo sitio? Deberian poder añadirse ingredientes con un "+" y ya"
+- Cambios Implementados:
+  * `src/components/BranchCanvasView.tsx` y `src/styles.css`: Añadido manejador circular `+` en el borde derecho de cada nodo que abre un popover compacto justo al lado del nodo (`Ingrediente + Enter...`) para encadenar múltiples ingredientes seguidos sin cerrar ni salir del nodo.
+  * `src/engine/visualGraph.ts` y `src/engine/visualGraph.test.ts`: Centrado vertical de columnas estrechas para equilibrar nodos raíz con 3+ ramas salientes.
+  * `src/App.tsx`: Referencias síncronas `itemsRef` y `recipesRef` para que múltiples pulsaciones rápidas de `Enter` nunca pierdan ramas intermedias.
+- Verificación:
+  * `npm.cmd test`: 8/8 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
