@@ -1674,3 +1674,14 @@ SESIÓN: 06/12/2026 - COMPACTACIÓN HABILIDADES Y ELIMINACIÓN DE CACHÉ STICKY 
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.
+
+================================================================================
+SESIÓN: 06/12/2026 - EQUILIBRADO DE COLUMNAS HABILIDADES (SUPERVIVENCIA A LA IZQUIERDA) (v1.6.3)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:08]: "supervivencia deberia estar a la izquierda para mantener la politica de ahorro"
+- Cambios Implementados:
+  * `pz-craft/src/components/SurvivorsView.tsx`, `pz-craft/src/styles.css` y `pz-craft/package.json` (`1.6.3`): Sustituido CSS `column-count` por 2 columnas explícitas equilibradas: izquierda (`Pasivas` + `Agilidad` + `Combate` + `Supervivencia` = 18 filas) y derecha (`Artesanía` + `Armas de fuego` = 17 filas), eliminando huecos vacíos.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.

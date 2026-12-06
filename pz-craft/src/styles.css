@@ -750,19 +750,25 @@ button {
 }
 
 .pz-skills-grid {
-  column-count: 2;
-  column-gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.pz-skills-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 @media (max-width: 860px) {
   .pz-skills-grid {
-    column-count: 1;
+    grid-template-columns: 1fr;
   }
 }
 
 .pz-skill-category {
-  break-inside: avoid;
-  margin-bottom: 10px;
   background: #0f1412;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

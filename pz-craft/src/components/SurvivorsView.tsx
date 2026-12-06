@@ -402,75 +402,91 @@ export function SurvivorsView({
               )}
             </div>
 
-            {/* Cuadro completo de habilidades estilo Project Zomboid */}
+            {/* Cuadro completo de habilidades estilo Project Zomboid (2 columnas equilibradas) */}
             <div className="pz-skills-grid">
-              {PZ_SKILL_CATEGORIES.map((category) => (
-                <div key={category.id} className="pz-skill-category">
-                  <div className="pz-skill-cat-header">{category.label}</div>
-                  <div>
-                    {category.skills.map((skillDef) => {
-                      const level = getSkillLevelFromList(currentAlive.skills, skillDef);
-                      return (
-                        <div key={skillDef.key} className="pz-skill-row">
-                          <div className="pz-skill-label" title={`${skillDef.name} (${skillDef.esName})`}>
-                            <span>{skillDef.name}</span>
-                            <small>({skillDef.esName})</small>
-                          </div>
-
-                          <div className="pz-skill-controls">
-                            <div className="pz-pip-bar" aria-label={`${skillDef.name} nivel ${level}`}>
-                              {LEVELS.map((lvl) => (
-                                <button
-                                  key={lvl}
-                                  type="button"
-                                  disabled={!isOwnMember}
-                                  className={`pz-pip ${lvl <= level ? 'filled' : ''}`}
-                                  title={`${skillDef.name}: Nivel ${lvl}`}
-                                  onClick={() =>
-                                    void handleSetCatalogSkillLevel(
-                                      skillDef,
-                                      level === lvl ? lvl - 1 : lvl
-                                    )
-                                  }
-                                />
-                              ))}
-                            </div>
-
-                            {isOwnMember && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="pz-arrow-btn"
-                                  disabled={level <= 0}
-                                  aria-label={`Bajar ${skillDef.name}`}
-                                  title={`Bajar ${skillDef.name}`}
-                                  onClick={() =>
-                                    void handleSetCatalogSkillLevel(skillDef, level - 1)
-                                  }
+              {[
+                ['passive', 'agility', 'combat', 'survivalist'],
+                ['crafting', 'firearm'],
+              ].map((colIds, colIdx) => (
+                <div key={colIdx} className="pz-skills-col">
+                  {colIds
+                    .map((cid) => PZ_SKILL_CATEGORIES.find((c) => c.id === cid))
+                    .filter((c): c is NonNullable<typeof c> => Boolean(c))
+                    .map((category) => (
+                      <div key={category.id} className="pz-skill-category">
+                        <div className="pz-skill-cat-header">{category.label}</div>
+                        <div>
+                          {category.skills.map((skillDef) => {
+                            const level = getSkillLevelFromList(currentAlive.skills, skillDef);
+                            return (
+                              <div key={skillDef.key} className="pz-skill-row">
+                                <div
+                                  className="pz-skill-label"
+                                  title={`${skillDef.name} (${skillDef.esName})`}
                                 >
-                                  <ChevronDown size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="pz-arrow-btn"
-                                  disabled={level >= 10}
-                                  aria-label={`Subir ${skillDef.name}`}
-                                  title={`Subir ${skillDef.name}`}
-                                  onClick={() =>
-                                    void handleSetCatalogSkillLevel(skillDef, level + 1)
-                                  }
-                                >
-                                  <ChevronUp size={13} />
-                                </button>
-                              </>
-                            )}
+                                  <span>{skillDef.name}</span>
+                                  <small>({skillDef.esName})</small>
+                                </div>
 
-                            <span className="pz-level-num">{level}</span>
-                          </div>
+                                <div className="pz-skill-controls">
+                                  <div
+                                    className="pz-pip-bar"
+                                    aria-label={`${skillDef.name} nivel ${level}`}
+                                  >
+                                    {LEVELS.map((lvl) => (
+                                      <button
+                                        key={lvl}
+                                        type="button"
+                                        disabled={!isOwnMember}
+                                        className={`pz-pip ${lvl <= level ? 'filled' : ''}`}
+                                        title={`${skillDef.name}: Nivel ${lvl}`}
+                                        onClick={() =>
+                                          void handleSetCatalogSkillLevel(
+                                            skillDef,
+                                            level === lvl ? lvl - 1 : lvl
+                                          )
+                                        }
+                                      />
+                                    ))}
+                                  </div>
+
+                                  {isOwnMember && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="pz-arrow-btn"
+                                        disabled={level <= 0}
+                                        aria-label={`Bajar ${skillDef.name}`}
+                                        title={`Bajar ${skillDef.name}`}
+                                        onClick={() =>
+                                          void handleSetCatalogSkillLevel(skillDef, level - 1)
+                                        }
+                                      >
+                                        <ChevronDown size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="pz-arrow-btn"
+                                        disabled={level >= 10}
+                                        aria-label={`Subir ${skillDef.name}`}
+                                        title={`Subir ${skillDef.name}`}
+                                        onClick={() =>
+                                          void handleSetCatalogSkillLevel(skillDef, level + 1)
+                                        }
+                                      >
+                                        <ChevronUp size={13} />
+                                      </button>
+                                    </>
+                                  )}
+
+                                  <span className="pz-level-num">{level}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    ))}
                 </div>
               ))}
             </div>
