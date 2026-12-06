@@ -412,9 +412,9 @@ export function SurvivorsView({
                       const level = getSkillLevelFromList(currentAlive.skills, skillDef);
                       return (
                         <div key={skillDef.key} className="pz-skill-row">
-                          <div className="pz-skill-label">
+                          <div className="pz-skill-label" title={`${skillDef.name} (${skillDef.esName})`}>
                             <span>{skillDef.name}</span>
-                            <small>{skillDef.esName}</small>
+                            <small>({skillDef.esName})</small>
                           </div>
 
                           <div className="pz-skill-controls">

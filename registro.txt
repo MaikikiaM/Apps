@@ -1662,3 +1662,15 @@ No quiero que pases al 7 hasta que la x del1.6.x se llene. Que no se repita este
 - Verificación:
   * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
   * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app` mostrando `v1.6.1`.
+
+================================================================================
+SESIÓN: 06/12/2026 - COMPACTACIÓN HABILIDADES Y ELIMINACIÓN DE CACHÉ STICKY SW (v1.6.2)
+================================================================================
+- Prompts literales del usuario:
+  * [06/12/2026 14:05]: "Compactalo mas, no dejes tanto hueco aunque la habilidad de al lado sí prosiga. Añado que las versiones se actualizan cuando quieren. Hay que recargar la pagina 4-5 veces (y no es porque aun no se haya actualizado aun desde aqui, realmente tarda esas veces)"
+- Cambios Implementados:
+  * `pz-craft/src/styles.css` y `pz-craft/src/components/SurvivorsView.tsx`: Compactado cuadro de habilidades con layout multi-columna (`column-count: 2` + `break-inside: avoid`) para eliminar huecos verticales entre categorías de distinta altura, y filas compactas en una línea.
+  * `pz-craft/vite.config.ts`, `pz-craft/public/sw.js`, `pz-craft/public/manifest.webmanifest`, `pz-craft/src/main.tsx`, `pz-craft/firebase.json` y `pz-craft/package.json` (`1.6.2`): Eliminado el precaching sticky de Workbox y añadido `sw.js` autolimpiante + cabeceras `no-cache` explícitas por ruta para que cualquier despliegue se refleje al primer refresco.
+- Verificación:
+  * `npm.cmd test`: 5/5 archivos, 16/16 tests Vitest superados.
+  * `npm.cmd run build` y `firebase-tools deploy --only hosting`: desplegados en `https://project-zomboid-7812f.web.app`.

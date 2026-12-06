@@ -750,18 +750,19 @@ button {
 }
 
 .pz-skills-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  column-count: 2;
+  column-gap: 10px;
 }
 
 @media (max-width: 860px) {
   .pz-skills-grid {
-    grid-template-columns: 1fr;
+    column-count: 1;
   }
 }
 
 .pz-skill-category {
+  break-inside: avoid;
+  margin-bottom: 10px;
   background: #0f1412;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -771,8 +772,8 @@ button {
 .pz-skill-cat-header {
   background: #1a231e;
   border-bottom: 1px solid var(--border);
-  padding: 6px 10px;
-  font-size: 0.78rem;
+  padding: 4px 8px;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -783,9 +784,9 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 5px 10px;
-  border-bottom: 1px solid rgba(42, 58, 50, 0.45);
+  gap: 6px;
+  padding: 3px 8px;
+  border-bottom: 1px solid rgba(42, 58, 50, 0.35);
 }
 
 .pz-skill-row:last-child {
@@ -794,11 +795,15 @@ button {
 
 .pz-skill-label {
   display: flex;
-  flex-direction: column;
-  min-width: 118px;
-  font-size: 0.82rem;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.78rem;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pz-skill-label small {
@@ -810,19 +815,19 @@ button {
 .pz-skill-controls {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .pz-pip-bar {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1.5px;
 }
 
 .pz-pip {
-  width: 11px;
-  height: 14px;
+  width: 9px;
+  height: 12px;
   border-radius: 2px;
   border: 1px solid #35463d;
   background: #141c18;
@@ -841,9 +846,9 @@ button {
 }
 
 .pz-arrow-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 4px;
+  width: 19px;
+  height: 19px;
+  border-radius: 3px;
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-main);
@@ -864,9 +869,9 @@ button {
 
 .pz-level-num {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
+  font-size: 0.73rem;
   font-weight: 700;
-  min-width: 20px;
+  min-width: 16px;
   text-align: right;
   color: var(--text-muted);
 }

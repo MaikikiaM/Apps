@@ -14,7 +14,7 @@ Monorrepo de aplicaciones autónomas para Android y Web, orientadas al rendimien
 - `registro.txt`: Historial técnico unificado de las aplicaciones del monorrepo.
 
 ## 3. Estado de Compilación y Builds
-- `pz-craft`: v1.6.1 verificada (`npm test`: 16/16 tests Vitest en 5 archivos, `npm run build` `tsc -b && vite build` PWA limpio, desplegada en `https://project-zomboid-7812f.web.app`).
+- `pz-craft`: v1.6.2 verificada (`npm test`: 16/16 tests Vitest en 5 archivos, `npm run build` `tsc -b && vite build` limpio, desplegada en `https://project-zomboid-7812f.web.app`).
 - `spotilocal`: v1.8.7 empaquetada (`SpotiLocal_v1.8.7.apk` / `SpotiLocal.apk`, versionCode 29) y sincronizada desde `Proyectos IA varios\SpotiLocal` (`tests/spotilocal.test.mjs` + tests JUnit4 Android).
 - `entrena-offline`: v2.2 verificada (`npm test`: 25/25 tests Vitest en 4 archivos, `npm run build` Vite PWA, `EntrenaOffline_v2.2.apk` / `EntrenaOffline.apk` versionCode 13 firmado v2/v3).
 - `tabla-periodica`: Web app pura estática sin dependencias externas.
